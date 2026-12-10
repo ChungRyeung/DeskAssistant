@@ -1,0 +1,33 @@
+import { createHash } from "node:crypto";
+import { countTokens } from "gpt-tokenizer/encoding/o200k_base";
+
+const PLAIN_TEXT = { disallowedSpecial: new Set<string>() };
+const CACHE_MIN_CHARS = 2_000;
+const CACHE_ENTRIES = 64;
+const cache = new Map<string, number>();
+
+export function estimateTextTokens(text: string): number {
+	return Math.max(Math.ceil(text.length / 4), countText(text));
+}
+
+export function tokensBeyondCharGuess(parts: readonly string[]): number {
+	let excess = 0;
+	for (const part of parts) excess += Math.max(0, countText(part) - Math.ceil(part.length / 4));
+	return excess;
+}
+
+function countText(text: string): number {
+	if (text.length === 0) return 0;
+	if (text.length < CACHE_MIN_CHARS) return countTokens(text, PLAIN_TEXT);
+	const key = `${text.length}:${createHash("sha1").update(text).digest("base64")}`;
+	const hit = cache.get(key);
+	if (hit !== undefined) {
+		cache.delete(key);
+		cache.set(key, hit);
+		return hit;
+	}
+	const count = countTokens(text, PLAIN_TEXT);
+	cache.set(key, count);
+	if (cache.size > CACHE_ENTRIES) cache.delete(cache.keys().next().value as string);
+	return count;
+}

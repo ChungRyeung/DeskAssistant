@@ -1,0 +1,298 @@
+"""검색: AutoRAG CLI 를 먼저 쓰고, 쓸 수 없거나 실패하면 로컬 2-gram 검색.
+
+AutoRAG 는 latest/ 만 색인한다. 결과는 {source, score, content, method, _rec}
+꼴의 hit 와 vault_map 으로 돌려준다.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import config
+import vault
+from corpus import coverage
+
+CFG = config.AUTORAG_DIR / "config.json"
+EMBEDDER = "native:Qwen/Qwen3-Embedding-0.6B"
+SYNC_BUSY = "another sync is in progress"
+
+_state = {"backend": "local", "autorag": "NOT_CHECKED", "last_refresh": None,
+          "refreshing": False, "message": "", "indexed_at": None, "doc_count": 0}
+_records = []
+_lock = threading.RLock()
+_refresh_timer = None
+_refresh_again = False
+
+
+def status():
+    with _lock:
+        return {**_state, "records": len(_records)}
+
+
+# ── CLI ─────────────────────────────────────────────────
+def _autorag_bin():
+    cmd = config.load_settings().get("autorag_cmd") or "autorag"
+    node = shutil.which("node")
+    if cmd.lower().endswith(".js") and os.path.isfile(cmd):
+        return [node, cmd] if node else None
+    exe = shutil.which(cmd) or (cmd if os.path.isfile(cmd) else None)
+    if not exe:
+        return None
+    if exe.lower().endswith((".cmd", ".bat")):
+        js = Path(exe).parent / "node_modules" / "@autorag" / "librarian" / "dist" / "cli" / "index.js"
+        if js.is_file() and node:
+            return [node, str(js)]
+    return [exe]
+
+
+def _parse_output(out):
+    """출력 전체를 먼저 JSON 으로 읽고, 안 되면 뒤 줄부터 dict 인 줄만 받는다."""
+    try:
+        data = json.loads(out)
+        return data if isinstance(data, dict) else None
+    except ValueError:
+        pass
+    for line in reversed(out.splitlines()):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            data = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
+
+
+def _run(args, timeout=180):
+    head = _autorag_bin()
+    if not head:
+        return 127, None, "autorag CLI 없음"
+    env = {**os.environ, "AUTORAG_CONFIG": str(CFG)}
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    try:
+        p = subprocess.run([*head, *args], capture_output=True, timeout=timeout, env=env,
+                           creationflags=flags)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, None, str(e)
+    out = p.stdout.decode("utf-8", errors="replace").strip()
+    err = p.stderr.decode("utf-8", errors="replace")[-600:]
+    return p.returncode, _parse_output(out), err
+
+
+# ── 초기화·갱신 ─────────────────────────────────────────
+def init_autorag():
+    if config.load_settings().get("retrieval_backend") == "local":
+        _state.update(backend="local", autorag="DISABLED",
+                      message="설정에서 로컬 검색만 쓰도록 했어요")
+        return
+    if not _autorag_bin():
+        _state.update(backend="local", autorag="NOT_INSTALLED",
+                      message="AutoRAG CLI가 없어 로컬 검색으로 동작 중 "
+                              "(npm i -g @autorag/librarian, Node 24+)")
+        return
+    config.AUTORAG_DIR.mkdir(parents=True, exist_ok=True)
+    if not CFG.exists():
+        code, _, err = _run(["init", "--config", str(CFG), "--search-paths", str(config.LATEST),
+                             "--workspace", str(config.AUTORAG_DIR), "--embedder-id", EMBEDDER,
+                             "--force", "--json"], timeout=300)
+        if code != 0:
+            _state.update(backend="local", autorag="INIT_FAILED",
+                          message=f"AutoRAG 초기화 실패 → 로컬 검색: {(err or '')[-160:]}")
+            return
+    refresh(sync=True)
+
+
+def _clean_hidden():
+    """AutoRAG 가 latest/ 에 만드는 숨김 파일을 우리 파서가 읽지 않게 하는 자리.
+
+    지우지는 않는다. 로컬 색인은 카탈로그에서 오고, AutoRAG 결과는 레코드에 없는
+    파일을 버리므로 지금은 할 일이 없다.
+    """
+    return None
+
+
+def _run_once():
+    code, data, err = 1, None, ""
+    for _ in range(24):
+        code, data, err = _run(["lite", "refresh", "--config", str(CFG), "--json"], timeout=300)
+        reason = (err or "") + (json.dumps(data, ensure_ascii=False) if data else "")
+        if SYNC_BUSY in reason:
+            time.sleep(5)
+            continue
+        break
+    return code, data, err
+
+
+def refresh(sync=False):
+    if _state["autorag"] in ("NOT_INSTALLED", "DISABLED", "INIT_FAILED"):
+        return
+
+    def work():
+        global _refresh_again
+        with _lock:
+            if _state["refreshing"]:
+                _refresh_again = True
+                return
+            _state["refreshing"] = True
+        try:
+            while True:
+                _clean_hidden()
+                code, data, err = _run_once()
+                ok = code == 0 and bool(data) and bool(data.get("ok"))
+                with _lock:
+                    _state["last_refresh"] = time.time()
+                    if ok:
+                        scanned = (data.get("counts") or {}).get("scanned", "?")
+                        _state.update(backend="autorag", autorag="READY",
+                                      message=f"AutoRAG 색인 최신 · {scanned}개 파일")
+                    else:
+                        why = err or json.dumps(data, ensure_ascii=False)
+                        _state.update(backend="local", autorag="REFRESH_FAILED",
+                                      message=f"AutoRAG 갱신 실패 → 로컬 검색으로 계속: {why[-160:]}")
+                    _clean_hidden()
+                    if not _refresh_again:
+                        _state["refreshing"] = False
+                        return
+                    _refresh_again = False
+        except Exception:
+            with _lock:
+                _state["refreshing"] = False
+                _refresh_again = False
+            raise
+
+    if sync:
+        work()
+    else:
+        threading.Thread(target=work, daemon=True).start()
+
+
+# ── 로컬 색인 ───────────────────────────────────────────
+def reload_local():
+    recs = vault.latest_records()
+    with _lock:
+        _records[:] = recs
+        _state["indexed_at"] = time.time()
+        _state["doc_count"] = len({r["doc_id"] for r in recs})
+
+
+def on_vault_change():
+    global _refresh_timer
+    reload_local()
+    if _refresh_timer is not None:
+        _refresh_timer.cancel()
+    _refresh_timer = threading.Timer(1.0, refresh)
+    _refresh_timer.daemon = True
+    _refresh_timer.start()
+
+
+vault.on_change(on_vault_change)
+
+
+# ── 질의 ────────────────────────────────────────────────
+_TIME = re.compile(r"(오전|오후|저녁|밤|아침)\s?(\d{1,2})\s?시")
+
+
+def normalize_query(q):
+    def fix(m):
+        h = int(m.group(2))
+        if m.group(1) in ("오후", "저녁", "밤") and h < 12:
+            h += 12
+        return f"{h}시"
+    return _TIME.sub(fix, q or "")
+
+
+def _local_hits(query, top_k, kinds):
+    with _lock:
+        recs = [r for r in _records if not kinds or r["kind"] in kinds]
+    scored = []
+    for idx, r in enumerate(recs):
+        hay = r["text"] if r["key"].endswith(".md") else \
+            f"{r['title']} {r.get('section') or ''} {r['text']}"
+        cov = coverage(query, hay)
+        if cov > 0:
+            scored.append((cov, idx, r))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    return [{"source": r["key"], "score": cov, "content": r["text"],
+             "method": "local-2gram", "_rec": r} for cov, _, r in scored[:top_k]]
+
+
+def _autorag_hits(query, top_k, kinds):
+    code, data, err = _run(["lite", "retrieve", query, "--config", str(CFG),
+                            "--top-k", str(max(top_k, 3)), "--json"], timeout=60)
+    if code != 0 or not data or not data.get("ok"):
+        why = err or (json.dumps(data, ensure_ascii=False) if data else "")
+        with _lock:
+            # 이번 검색만 로컬로 한다. 다음 검색은 다시 AutoRAG 로 시도한다
+            _state["message"] = f"AutoRAG 검색 실패 → 이번 검색은 로컬: {why[-120:]}"
+        return None
+    with _lock:
+        by_file = {}
+        for r in _records:
+            by_file.setdefault(Path(r["file"] or "").name, []).append(r)
+    out = []
+    for res in data.get("results") or []:
+        if not isinstance(res, dict):
+            continue
+        base = re.split(r"[\\/]", str(res.get("source") or ""))[-1]
+        recs = by_file.get(base)
+        if not recs:
+            continue
+        meta = res.get("metadata") or {}
+        lo = meta.get("lineNumber") or 0
+        hi = meta.get("lineEnd") or 10 ** 9
+        inside = [r for r in recs if r.get("line") is not None and lo <= r["line"] <= hi] or recs
+        best = max(inside, key=lambda r: coverage(query, r["text"]))
+        if kinds and best["kind"] not in kinds:
+            continue
+        out.append({"source": best["key"], "score": float(res.get("score") or 0),
+                    "content": best["text"], "method": res.get("method") or "autorag",
+                    "_rec": best})
+    return out[:top_k]
+
+
+def vault_map_for(hits):
+    out = {}
+    for h in hits:
+        r = h["_rec"]
+        contents = r["text"] if r["key"].endswith(".md") else f"{r['title']} · {r['text']}"
+        out[h["source"]] = {"doc_id": r["evidence_id"], "contents": contents,
+                            "metadata": {"policy_doc_id": r["doc_id"],
+                                         "evidence_id": r["evidence_id"],
+                                         "version_id": r["version"]}}
+    return out
+
+
+def search(query, top_k=3, kinds=None):
+    t0 = time.time()
+    query = normalize_query(query)
+    with _lock:
+        empty = not _records
+    if empty:
+        reload_local()
+    hits, backend = None, "local"
+    with _lock:
+        use_autorag = _state["backend"] == "autorag" and not _state["refreshing"]
+    if use_autorag:
+        hits = _autorag_hits(query, top_k, kinds)
+        if hits is not None:
+            backend = "autorag"
+    if hits is None:
+        hits = _local_hits(query, top_k, kinds)
+    return {"hits": hits, "vault_map": vault_map_for(hits), "backend": backend,
+            "ms": int((time.time() - t0) * 1000)}
+
+
+def record_for_key(key):
+    with _lock:
+        return next((r for r in _records if r["key"] == key), None)
+
+
+def record_for_evidence(evidence_id):
+    with _lock:
+        return next((r for r in _records if r["evidence_id"] == evidence_id), None)

@@ -1,0 +1,15 @@
+{
+  "name": "deskassistant-electron",
+  "version": "1.0.0",
+  "description": "앱 > 검열 > Qwen: 내 PC 안에서는 원문으로 찾고, Qwen에 보내기 직전에만 개인정보를 가리는 데스크톱 비서",
+  "main": "app/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "seed": "electron . --seed",
+    "test": "python -m unittest discover -s backend/tests -v"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1"
+  }
+}
