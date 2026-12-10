@@ -248,7 +248,7 @@ def komask_status():
 # ── 마스킹 모델 (backend/masking) ───────────────────────
 # 이름·회사·주소처럼 형식이 없는 정보는 마스킹 모델이 찾는다. 정형 정보는 아래 규칙이 계속 찾는다.
 # 모델이 없거나 꺼져 있거나 실패하면 규칙으로 계속 돌고, 그 사실을 상태에 그대로 적는다.
-_model = {"tried": False, "ok": False, "masker": None, "tau_high": None, "error": None}
+_model = {"tried": False, "ok": False, "masker": None, "tau_high": None, "type_ambiguity": 0.0, "error": None}
 _model_lock = threading.Lock()
 MODEL_KIND = {
     "PERSON": "PERSON", "ORGANIZATION": "ORG",
@@ -275,7 +275,9 @@ def _try_model():
                 return
             _model["masker"] = ModelMasker(cfg)
             th = config.read_json(cfg.onnx_dir / "thresholds.json", {})
-            _model["tau_high"] = th.get("tau_high") if isinstance(th, dict) else None
+            th = th if isinstance(th, dict) else {}
+            _model["tau_high"] = th.get("tau_high")
+            _model["type_ambiguity"] = th.get("type_ambiguity") or 0.0
             _model["ok"] = True
         except Exception as e:
             _model["error"] = f"마스킹 모델을 불러오지 못함: {type(e).__name__}: {e}"[:200]
@@ -297,21 +299,22 @@ def engine_status():
 
 
 def _model_findings(text, add):
-    tau_high = _model["tau_high"]
+    """모델 구간을 그대로 쓴다(모델이 조사 앞에서 끊는다). 개인정보 점수가 tau_high 아래이거나
+    유형 확신도가 type_ambiguity 아래면(사람인지 회사인지 등) 보류함으로 보낸다."""
+    tau_high, ambiguity = _model["tau_high"], _model["type_ambiguity"]
     # 글에 이미 들어 있는 가명(인물_A 등)은 모델이 다시 가리지 않게 한다
     protect = [m.span() for m in _RE_TOKEN_IN_TEXT.finditer(text)]
     for sp in _model["masker"].detect(text):
         if any(sp.start < b and a < sp.end for a, b in protect):
             continue
         kind = MODEL_KIND.get(sp.label, "ID")
-        s, e = sp.start, sp.end
-        if kind in LETTER_KINDS:
-            e = s + len(_strip_josa(text[s:e]))
-        hold = tau_high is not None and sp.score < tau_high
+        unsure = tau_high is not None and sp.score < tau_high
+        mixed = sp.type_share < ambiguity
+        hold = unsure or mixed
         reason = ""
         if hold:
             reason = HOLD_REASON_NAME if kind in LETTER_KINDS else HOLD_REASON_DEFAULT
-        add(s, e, kind, float(sp.score), hold=hold, reason=reason, engine="model")
+        add(sp.start, sp.end, kind, float(sp.score), hold=hold, reason=reason, engine="model")
 
 
 def _komask_findings(text, add):
@@ -371,7 +374,7 @@ def _structured(text, add):
         add(m.start(), m.end(), "ADDRESS", 0.5, hold=True, reason=HOLD_REASON_PLACE)
 
 
-def _names(text, add, org_cues=True):
+def _names(text, add):
     n = len(text)
     # 호칭 단서
     for i in range(n):
@@ -407,8 +410,8 @@ def _names(text, add, org_cues=True):
             w = _strip_josa(c.group(0))
             if name_ok(w):
                 add(base + c.start(), base + c.start() + len(w), "PERSON", 0.85)
-    # 회사 단서 (마스킹 모델이 돌면 회사 이름은 모델이 정한다)
-    for m in RE_ORG_CUE.finditer(text if org_cues else ""):
+    # 회사 단서
+    for m in RE_ORG_CUE.finditer(text):
         if m.group(1) not in STOP_WORDS:
             add(m.start(1), m.end(1), "ORG", 0.58, hold=True, reason=HOLD_REASON_NAME)
 
@@ -457,7 +460,9 @@ def detect(text):
             _model["error"] = f"마스킹 모델 실행 오류, 규칙으로 계속: {type(e).__name__}"
             model_on = False
     _structured(text, add)
-    _names(text, add, org_cues=not model_on)
+    if not model_on:
+        # 이름·회사 추측 규칙은 마스킹 모델을 못 쓸 때만 쓴다
+        _names(text, add)
     _try_komask()
     if _komask["ok"]:
         _komask_findings(text, add)

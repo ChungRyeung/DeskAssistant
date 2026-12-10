@@ -61,6 +61,10 @@ class ModelMasker(Masker):
         self._labels = [labels[str(i)] for i in range(len(labels))]
         self._outside = self._labels.index("O")
         self._threshold = float(_read_json(d / "thresholds.json")["tau_low"])
+        # 유형별 B·I 라벨 자리: 토큰마다 유형 확률(B+I)을 모아 구간의 유형 확신도를 낸다
+        self._entities = sorted({lab.split("-", 1)[1] for lab in self._labels if lab != "O"})
+        self._b_idx = np.array([self._labels.index(f"B-{e}") for e in self._entities])
+        self._i_idx = np.array([self._labels.index(f"I-{e}") for e in self._entities])
 
         groups = _read_json(root / "label_groups.json")
         self._group_of = {label: g for g, members in groups["groups"].items() for label in members}
@@ -113,7 +117,8 @@ class ModelMasker(Masker):
         return any(c in exact or any(p.fullmatch(c) for p in patterns) for c in candidates)
 
     def detect(self, text: str) -> list[Span]:
-        found: list[list] = []  # [start, end, entity_type, score]
+        np = self._np
+        found: list[list] = []  # [start, end, entity_type, score, 유형 확률 합, 토큰 수]
         current = None
         for start, end, p in self._token_probs(text):
             score = 1.0 - float(p[self._outside])
@@ -122,20 +127,25 @@ class ModelMasker(Masker):
                 continue
             best = max((i for i in range(len(self._labels)) if i != self._outside), key=lambda i: p[i])
             tag, entity = self._labels[best].split("-", 1)
+            mass = p[self._b_idx] + p[self._i_idx]
+            mass = mass / max(float(mass.sum()), 1e-9)
             if current and current[2] == entity and tag != "B":
                 current[1] = end
                 current[3] = min(current[3], score)
+                current[4] = current[4] + mass
+                current[5] += 1
             else:
-                current = [start, end, entity, score]
+                current = [start, end, entity, score, mass.astype(np.float64), 1]
                 found.append(current)
 
         spans = []
-        for start, end, entity, score in found:
+        for start, end, entity, score, mass_sum, n in found:
+            share = float((mass_sum / n).max())
             value = text[start:end]
             group = self._group_of.get(entity)
             if group not in self._masked_groups or not _HAS_CONTENT.search(value):
                 continue
             if _inside_number(text, start, end) or self._allowed(value, group):
                 continue
-            spans.append(Span(start, end, entity, score))
+            spans.append(Span(start, end, entity, score, share))
         return spans

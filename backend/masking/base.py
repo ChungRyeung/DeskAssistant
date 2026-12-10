@@ -28,6 +28,7 @@ class Span:
     end: int
     label: str
     score: float = 1.0
+    type_share: float = 1.0  # 구간 토큰들에서 이 유형이 차지한 확률 비율 평균. 낮으면 유형이 애매하다
 
 
 def _letters(n: int) -> str:
