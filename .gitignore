@@ -8,3 +8,9 @@ __pycache__/
 DeskAssistant-data/
 *.key
 .env
+
+# 마크다운은 기본으로 올리지 않는다. 이 저장소가 만든 문서만 아래에서 허용한다
+*.md
+!/README.md
+!/mask_model/*.md
+!/eval/**/*.md
