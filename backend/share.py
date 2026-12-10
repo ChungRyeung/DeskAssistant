@@ -1,6 +1,5 @@
 """평소 쓰는 AI 와 안전한 기억 공유: 가명 요약, MCP 설정, 조회 기록."""
 import json
-import shutil
 import sys
 import time
 
@@ -64,17 +63,11 @@ def summary(include=None, scope="all"):
 
 
 def mcp_config():
-    s = config.load_settings()
     entry = {"command": sys.executable or "python",
              "args": [str(config.BACKEND_DIR / "mcp_server.py")],
              "env": {"DESK_DATA_DIR": str(config.DATA_DIR)}}
+    # latest 가 원문이라 외부 AI 를 AutoRAG 색인에 바로 붙이면 응답을 가릴 수 없다. 내장 서버만 낸다
     engine = "builtin"
-    found = shutil.which(s.get("autorag_mcp_cmd") or "autorag-mcp")
-    acfg = config.AUTORAG_DIR / "config.json"
-    if found and acfg.exists():
-        entry = {"command": found, "args": [],
-                 "env": {"AUTORAG_CONFIG": str(acfg), "AUTORAG_MCP_READ_ONLY": "1"}}
-        engine = "autorag-mcp"
     cfg = {"mcpServers": {"deskassistant": entry}}
     cc = "claude mcp add --transport stdio --scope user deskassistant"
     for k, v in entry["env"].items():
