@@ -1,6 +1,6 @@
 """읽기 전용 MCP 서버 (stdio, 한 줄에 JSON-RPC 2.0 메시지 하나).
 
-가명 처리된 latest/ 만 검색·읽기·목록으로 내준다. 쓰는 도구는 없다.
+latest/ 의 원문을 대응표로 가려서 검색·읽기·목록으로 내준다. 쓰는 도구는 없다.
 """
 import json
 import sys
@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import config  # noqa: E402
+import masker  # noqa: E402
 import retrieval  # noqa: E402
 import share  # noqa: E402
 
@@ -41,6 +42,20 @@ def _safe_path(name):
     return p if p.is_file() and not p.name.startswith(".") else None
 
 
+def _mask(text):
+    """latest 는 원문이므로 내보내기 전에 대응표로 가린다."""
+    text = text or ""
+    return masker.mask(text, register_hold=False)["masked"] if text.strip() else text
+
+
+def _doc_names():
+    """가린 문서 이름 → latest 기준 상대 경로."""
+    root = config.LATEST
+    rels = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.md")
+                  if p.is_file() and not p.name.startswith("."))
+    return {_mask(r): r for r in rels}
+
+
 def call(name, args):
     if name == "search_latest":
         q = args.get("query") or ""
@@ -48,24 +63,21 @@ def call(name, args):
         out = []
         for h in sr["hits"]:
             r = h["_rec"]
-            out.append({"document": Path(r.get("file") or "").name, "title": r.get("title"),
+            out.append({"document": _mask(Path(r.get("file") or "").name), "title": _mask(r.get("title")),
                         "date": r.get("date"), "evidence_id": r.get("evidence_id"),
-                        "text": r.get("text"), "score": round(float(h.get("score") or 0), 3)})
+                        "text": _mask(r.get("text")), "score": round(float(h.get("score") or 0), 3)})
         share.log_access(CLIENT["name"], "검색", q[:40])
         return json.dumps(out, ensure_ascii=False, indent=1)
     if name == "read_document":
         nm = args.get("name") or ""
-        p = _safe_path(nm)
+        p = _safe_path(_doc_names().get(nm, nm))
         share.log_access(CLIENT["name"], "읽음", Path(nm).name)
         if not p:
             return "최신 폴더 밖이거나 없는 문서예요."
-        return p.read_text(encoding="utf-8")
+        return _mask(p.read_text(encoding="utf-8"))
     if name == "list_documents":
-        root = config.LATEST
-        names = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.md")
-                       if p.is_file() and not p.name.startswith("."))
         share.log_access(CLIENT["name"], "목록", "latest")
-        return "\n".join(names)
+        return "\n".join(sorted(_doc_names()))
     raise ValueError(f"unknown tool {name}")
 
 
