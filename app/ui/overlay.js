@@ -48,16 +48,18 @@ function placeRing() {
 
 function drawRing() {
   const holds = (R.status || {}).holds || 0;
-  const labels = (R.settings?.ring || {}).labels === 'always' ? '' : 'hover-labels';
+  // 버블 이름은 링 아래 안내줄이 보여 준다. '항상 보이기'일 때만 링 바깥쪽에 이름을 둔다
+  const always = (R.settings?.ring || {}).labels === 'always';
   const ring = el('ring');
-  ring.className = labels;
+  ring.className = '';
   ring.innerHTML = `
     ${ACTIONS.map((a, i) => {
       const x = 150 + Math.cos(ANGLES[i]) * 112;
       const y = 150 + Math.sin(ANGLES[i]) * 112;
       return `<button class="bubble ${i === R.sel ? 'on' : ''}" data-i="${i}" style="left:${x}px;top:${y}px" title="${a.label}">
-        ${icon(a.icon)}${a.id === 'hold' && holds ? `<span class="badge">${holds}</span>` : ''}<span class="lbl">${a.label}</span></button>`;
+        ${icon(a.icon)}${a.id === 'hold' && holds ? `<span class="badge">${holds}</span>` : ''}</button>`;
     }).join('')}
+    ${always ? ACTIONS.map((a, i) => `<span class="lbl" style="left:${150 + Math.cos(ANGLES[i]) * 182}px;top:${150 + Math.sin(ANGLES[i]) * 182}px">${a.label}</span>`).join('') : ''}
     <div class="hub"><button id="hubBtn">${icon('ring')}Esc</button></div>
     <button class="gear" id="gear" title="링 설정 (0)">${icon('sliders')}</button>`;
   ring.querySelectorAll('.bubble').forEach((b) => {
@@ -92,7 +94,7 @@ function drawStatus() {
   }
   bar.innerHTML = `${icon('lock', 'sm')}<span>${len ? `고른 글 ${len}자` : '고른 글 없음'}${piiTxt ? ' · ' + piiTxt : ''}</span>
     <span class="sep">|</span>
-    <span class="eng-mini rag">${icon('search', 'sm')}${ix.backend === 'autorag' ? 'AutoRAG Agent' : '로컬 검색'}</span>
+    <span class="eng-mini rag">${icon('search', 'sm')}${ix.backend === 'autorag' ? 'AutoRAG Agent' : (ragState(ix) === 'starting' ? 'AutoRAG 준비 중' : '로컬 검색')}</span>
     <span class="eng-mini mask">${icon('shield', 'sm')}${esc(ENGINE_KO[(st.masking || {}).engine] || '마스킹 모델')}</span>
     <span class="eng-mini qwen">${icon('cloud', 'sm')}Qwen ${esc(md.model || '미설정')}</span>
     <span class="sep">|</span><span class="small" style="color:#9CA3AF">1–8 바로 실행 · 0 설정 · Esc 닫기</span>`;
@@ -114,9 +116,10 @@ function drawPaste(terminal) {
   const box = el('paste');
   if (R.text) { box.classList.add('hidden'); return; }
   const { cx, cy } = placeRing();
-  box.style.left = `${Math.min(cx + 170, window.innerWidth - 340)}px`;
-  box.style.top = `${Math.max(cy - 150, 20)}px`;
-  box.innerHTML = `<div class="sub">${terminal ? '터미널에서는 실행 중인 명령이 끊기지 않게 복사하지 않았어요.' : '고른 글을 가져오지 못했어요.'} 여기에 붙여넣어 주세요</div>
+  const right = cx + 200;
+  box.style.left = `${right + 320 < window.innerWidth - 10 ? right : Math.max(10, cx - 200 - 320)}px`;
+  box.style.top = `${Math.max(cy - 80, 20)}px`;
+  box.innerHTML = `<div class="sub">${terminal ? '터미널에서는 실행 중인 명령이 끊기지 않게 복사하지 않았어요.' : '고른 글이 없어요. 글을 고른 뒤 다시 누르거나'} 여기에 붙여넣어 주세요</div>
     <textarea id="pasteText" placeholder="Ctrl+V"></textarea>`;
   box.classList.remove('hidden');
   const ta = el('pasteText');
