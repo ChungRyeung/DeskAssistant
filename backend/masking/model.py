@@ -13,13 +13,12 @@ import re
 from pathlib import Path
 
 from .base import Masker, Span
-from .config import MaskConfig
+from .config import WEIGHTS, MaskConfig
 
 log = logging.getLogger("masking")
 
 MAX_TOKENS = 1024
 STRIDE = 128
-WEIGHTS = "model.int8.onnx"
 _JOSA = re.compile(r"(으로|에서|에게|께서|까지|부터|이랑|하고|이나|은|는|이|가|을|를|에|의|와|과|로|도|만|랑|나)$")
 _HAS_CONTENT = re.compile(r"[0-9A-Za-z가-힣]")
 
@@ -39,7 +38,8 @@ class ModelMasker(Masker):
     name = "model"
 
     def __init__(self, config: MaskConfig):
-        d = Path(config.model_dir)
+        root = Path(config.model_dir)  # label_groups.json, allowlist.json
+        d = config.onnx_dir            # 가중치, 토크나이저, config, thresholds
         weights = d / WEIGHTS
         if not weights.is_file():
             raise FileNotFoundError(f"모델 파일이 없습니다: {weights} (scripts/download_model 실행)")
@@ -62,11 +62,11 @@ class ModelMasker(Masker):
         self._outside = self._labels.index("O")
         self._threshold = float(_read_json(d / "thresholds.json")["tau_low"])
 
-        groups = _read_json(d / "label_groups.json")
+        groups = _read_json(root / "label_groups.json")
         self._group_of = {label: g for g, members in groups["groups"].items() for label in members}
         self._masked_groups = set(groups["mask"])
 
-        allow = _read_json(d / "allowlist.json")
+        allow = _read_json(root / "allowlist.json")
         self._allow_exact = {g: set(v) for g, v in allow.get("exact", {}).items()}
         self._allow_patterns = {g: [re.compile(p) for p in v] for g, v in allow.get("patterns", {}).items()}
 
