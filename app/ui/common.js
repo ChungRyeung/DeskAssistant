@@ -154,25 +154,51 @@ function callFacts(res) {
   return out;
 }
 
-function searchLabel(f) {
-  if (f.autorag && f.local) return 'AutoRAG + 로컬(일부)';
-  if (f.autorag) return 'AutoRAG';
-  if (f.local) return '로컬 검색 (AutoRAG 실패)';
-  return '검색 안 함';
+/* ───── 같은 정보는 같은 모양으로 ───── */
+// 사실 한 줄: 아이콘 + 글. 검색·가리기·Qwen 호출처럼 '무엇을 했는지'는 어느 화면이든 이 모양 하나로 보인다
+function fact(ic, text, cls = '') {
+  return `<span class="fact ${cls}">${icon(ic, 'sm')}<span>${text}</span></span>`;
+}
+function factsLine(items) {
+  return `<div class="facts">${items.filter(Boolean).join('')}</div>`;
 }
 
-// 링 결과 카드·메인 결과 위에 쓰는 칩 3개
-function callChips(res) {
+// 가리기 결과: 가명 n건 · 보내기 전 검사 결과 (검사·가명 복사가 같이 쓴다)
+function maskFact(n, { ok = true, problem = '' } = {}) {
+  return fact('lock', `가명 ${n}건 · ${ok ? '보내기 전 검사 통과' : esc(problem || '보내기 전 검사에서 막음')}`, ok ? '' : 'bad');
+}
+
+function qwenName(model) {
+  const m = String(model || '');
+  return /^qwen/i.test(m) ? esc(m) : `Qwen API${m ? ' · ' + esc(m) : ''}`;
+}
+
+// 이 검사에서 AutoRAG·마스킹 모델·Qwen 이 한 일. 숫자(횟수·시간)는 이 한 줄에만 둔다
+function checkFacts(res) {
   const f = callFacts(res);
-  const safeTxt = f.unverified ? `보내기 전 검사 미확인 ${f.unverified}` : (f.verdict === '차단' ? '보내기 전에 막음' : '보내기 전 검사 통과');
-  const qwen = f.calls
-    ? `Qwen ${esc(f.model || '')} ${f.calls}회${secs(f.judgeMs) ? ' · ' + secs(f.judgeMs) : ''}`
-    : `Qwen 호출 0회 · ${res.status === 'BLOCKED' ? '보내기 전 검사에서 막음' : (f.model ? '근거가 없어 보내지 않음' : '판정 모델 미연결')}`;
-  const maskTxt = f.chunkMasked ? `가명 처리 ${f.masked}건 (초안 ${f.draftMasked} · 근거 ${f.chunkMasked})` : `가명 처리 ${f.masked}건`;
-  return `
-    <span class="chip ${f.autorag && !f.local ? 'blue' : (f.local ? 'amber' : '')}">${icon('search', 'sm')}${esc(searchLabel(f))} 검색 ${f.searches}회 · 후보 ${f.candidates}건</span>
-    <span class="chip ${f.unverified ? 'red' : 'safe'}">${icon('lock', 'sm')}${maskTxt} · ${safeTxt}</span>
-    <span class="chip ${f.calls ? 'qwen' : ''}">${icon('cloud', 'sm')}${qwen}</span>`;
+  const t = (ms) => (secs(ms) ? ` · ${secs(ms)}` : '');
+  const search = f.autorag && f.local ? `AutoRAG + 로컬(일부) 검색 ${f.searches}회`
+    : f.autorag ? `AutoRAG 검색 ${f.searches}회`
+    : f.local ? `로컬 검색 ${f.searches}회 · AutoRAG 실패` : '검색 안 함';
+  const blocked = res.status === 'BLOCKED';
+  const maskProblem = f.unverified ? `검사 기록 없이 나간 요청 ${f.unverified}건` : '보내기 전 검사에서 막음';
+  return factsLine([
+    fact('search', search + (f.autorag || f.local ? t(f.retrMs) : ''), f.local ? 'warn' : ''),
+    maskFact(f.masked, { ok: !blocked && !f.unverified, problem: maskProblem }),
+    fact('cloud', f.calls ? `${qwenName(f.model)} ${f.calls}회${t(f.judgeMs)}` : 'Qwen 0회'),
+  ]);
+}
+
+// 실명 → 가명 짝. 메인 '검사한 글' 아래와 링 결과 아래에 같은 모양으로
+function pairsRow(res, { holdsLink = false } = {}) {
+  const all = maskPairs(res);
+  const shown = all.filter((p) => !p.hold);
+  const holds = all.length - shown.length;
+  if (!shown.length && !holds) return '';
+  const holdTxt = `확인 필요 ${holds}건`;
+  return `<div class="pairs">${icon('lock', 'sm')}<span class="sub">AI에게는 가명으로 보냈어요</span>
+    ${shown.map((p) => `<span class="pair">${esc(p.real)}${icon('arrow', 'sm')}<span class="tok">${esc(p.token)}</span></span>`).join('')}
+    ${holds ? (holdsLink ? `<a href="#holds">${holdTxt} · 보류함</a>` : `<span class="sub">${holdTxt}</span>`) : ''}</div>`;
 }
 
 function summaryCounts(res) {
@@ -200,7 +226,7 @@ function sameText(a, b) {
   return norm(a) && norm(a) === norm(b);
 }
 
-// 카드 안쪽. compact=true 면 링 결과 카드용(무엇이·언제·왜를 한 줄로)
+// 카드 안쪽. compact=true 면 링 결과 카드용(검사한 문장은 카드 제목에, 언제·왜를 한 줄로)
 function itemBody(it, { compact = false } = {}) {
   const ch = changeOf(it);
   const ev = (it.evidence || [])[0];
@@ -209,8 +235,6 @@ function itemBody(it, { compact = false } = {}) {
     html += it._same
       ? '<div class="claim sub">위 문장의 다른 쟁점</div>'
       : `<div class="claim sub">검사한 문장: ${esc(it.claim)}</div>`;
-  } else if (!it._same) {
-    html += `<div class="claim">${esc(it.claim)}</div>`;
   }
 
   if (it.kind === 'BLOCKED') {
@@ -233,8 +257,9 @@ function itemBody(it, { compact = false } = {}) {
     const what = `${esc(ch.title || '')} ${esc(ch.previous_version || '')} → ${esc(ch.current_version || '')}`;
     const when = `${shortDate(ch.effective_date)}${ch.previous_date ? ` <span class="muted">(이전 ${shortDate(ch.previous_date)})</span>` : ''}`;
     const why = esc(ch.reason || '바뀐 이유가 기록에 없어요');
+    // 문서 이름·판은 아래 출처 칩에 있으니 여기서는 언제·왜만
     html += compact
-      ? `<div class="www small sub">${shortDate(ch.effective_date)} ${esc(ch.title || '')} ${esc(ch.current_version || '')}에서 변경 · ${why}</div>`
+      ? `<div class="www small sub">${ch.effective_date ? `${shortDate(ch.effective_date)} 변경 · ` : ''}${why}</div>`
       : `<div class="www"><div><span>무엇이</span>${what}</div><div><span>언제</span>${when}</div><div><span>왜</span>${why}</div></div>`;
   }
   if (it.newer_normal) {
@@ -252,61 +277,12 @@ function itemBody(it, { compact = false } = {}) {
 
 function itemCard(it, opts = {}) {
   const k = KIND[it.kind] || KIND.NO_EVIDENCE;
-  const title = opts.compact ? esc((it.evidence || [])[0]?.title || k.head) : k.head;
+  // 링에서는 검사한 문장이 제목이다(문서 이름은 출처 칩 하나에만)
+  const title = opts.compact ? (it._same ? '<span class="sub">위 문장의 다른 쟁점</span>' : esc(it.claim)) : k.head;
   return `<article class="item ${k.cls}${it.kind === 'NO_EVIDENCE' ? ' dashed' : ''}" data-n="${it._n}">
     <header><span class="tag ${k.cls}">${it._n} · ${k.ko}</span><h4>${title}</h4></header>
     ${itemBody(it, opts)}
   </article>`;
-}
-
-/* ───── 엔진 띠: AutoRAG Agent(내 PC 원문 검색) → 마스킹 모델(보내기 직전) → Qwen API ───── */
-// active: 'search' | 'mask' | 'judge' | 'all' | null (검사 중이면 그 엔진에 불이 들어온다)
-function engineStrip(status, { active = null, facts = null, compact = false } = {}) {
-  const st = status || {};
-  const m = st.masking || {};
-  const ix = st.index || {};
-  const md = st.model || {};
-  let host = '';
-  try { host = new URL(md.base_url).host.replace(/^.*?(\w+\.aliyuncs\.com)$/, '$1'); } catch (_) { /* 주소 없음 */ }
-  const docs = (st.counts || {}).latest ?? ix.doc_count ?? 0;
-  const ragOn = ix.backend === 'autorag';
-  const lit = (key) => active === key || active === 'all';
-  const node = (key, cls, ic, name, sub, ok) => `
-    <div class="eng ${cls} ${lit(key) ? 'live' : ''} ${ok ? '' : 'off'}">
-      <span class="eng-ic">${icon(ic)}</span>
-      <span class="eng-t"><b>${name}</b><small>${sub}</small></span>
-    </div>`;
-  const arrow = `<span class="eng-arrow">${icon('arrow', 'sm')}</span>`;
-  const ragOk = facts ? facts.autorag : ragOn;
-  const qwenOk = facts ? facts.calls > 0 : md.ready;
-  if (compact) {
-    const rag = facts ? (facts.autorag ? `검색 ${facts.searches}회` : '로컬 검색') : (ragOn ? `문서 ${docs}개` : (ragState(ix) === 'starting' ? '준비 중' : '꺼짐'));
-    const mask = facts ? `가명 ${facts.masked}건` : '보내기 직전';
-    const qwen = facts ? `${facts.calls}회` : esc(md.model || '미설정');
-    return `<div class="engines compact">${node('search', 'rag', 'search', 'AutoRAG', rag, ragOk)}${arrow}${node('mask', 'mask', 'shield', '마스킹', mask, m.connected !== false)}${arrow}${node('judge', 'qwen', 'cloud', 'Qwen API', qwen, qwenOk)}</div>`;
-  }
-  const ragSub = facts
-    ? `${facts.autorag ? '' : '로컬 · '}내 PC 원문 검색 ${facts.searches}회 · 후보 ${facts.candidates}개`
-    : (ragOn ? `내 PC 원문 · 문서 ${docs}개${(ix.message || '').includes('상주') ? ' · 상주 검색' : ''}` : (ragState(ix) === 'starting' ? '준비 중' : '꺼짐 · 로컬 검색으로'));
-  const maskSub = facts ? `보내기 직전 가명 ${facts.masked}건` : `${esc(ENGINE_KO[m.engine] || m.label || '마스킹 모델')} · 보내기 직전`;
-  const qwenSub = facts
-    ? `${esc(facts.model || md.model || '')} · 호출 ${facts.calls}회`
-    : (md.ready ? `${esc(md.model || '')}${host ? ' · ' + esc(host) : ''}` : '키 또는 주소 없음');
-  return `<div class="engines">
-    ${node('search', 'rag', 'search', 'AutoRAG Agent', ragSub, ragOk)}${arrow}
-    ${node('mask', 'mask', 'shield', '마스킹 모델', maskSub, m.connected !== false)}${arrow}
-    ${node('judge', 'qwen', 'cloud', 'Qwen API', qwenSub, qwenOk)}
-  </div>`;
-}
-
-// 서버 작업의 단계 이름 → 불 켤 엔진. 문장마다 찾고·가리고·묻기를 되풀이하는 동안은 셋 다 켠다
-function activeEngine(job) {
-  if (!job) return null;
-  const s = job.step || '';
-  if (s === 'queued' || /search|retriev/.test(s)) return 'search';
-  if (/mask/.test(s)) return 'mask';
-  if (/judge/.test(s)) return 'all';
-  return null;
 }
 
 /* ───── 진행 문구 ───── */

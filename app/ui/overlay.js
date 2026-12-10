@@ -80,24 +80,20 @@ function drawTip() {
   el('tip').innerHTML = `<span class="num">${R.sel + 1}</span><b>${a.label}</b><small>${a.desc}</small>`;
 }
 
-// 아래 상태줄: 고른 글 글자 수 · 가릴 개인정보 건수 · 쓰는 엔진
+// 아래 상태줄: 고른 글 글자 수 · 가릴 개인정보 건수. AutoRAG 가 준비 중이거나 꺼졌을 때만 그 사실을 붙인다
 function drawStatus() {
   const bar = el('statusbar');
-  const st = R.status || {};
-  const md = st.model || {};
-  const ix = st.index || {};
+  const ix = (R.status || {}).index || {};
   const showPii = (R.settings?.ring || {}).show_pii_count !== false;
   const len = R.text.length;
   let piiTxt = '';
   if (len && showPii) {
-    piiTxt = R.piiCount === null ? '개인정보 확인 중' : (R.piiCount ? `개인정보 <b>${R.piiCount}건</b>은 내 PC에서 가명으로 바꿔 보냅니다` : '가릴 개인정보 없음');
+    piiTxt = R.piiCount === null ? '개인정보 확인 중' : (R.piiCount ? `개인정보 ${R.piiCount}건은 가명으로 바꿔 보내요` : '가릴 개인정보 없음');
   }
-  bar.innerHTML = `${icon('lock', 'sm')}<span>${len ? `고른 글 ${len}자` : '고른 글 없음'}${piiTxt ? ' · ' + piiTxt : ''}</span>
-    <span class="sep">|</span>
-    <span class="eng-mini rag">${icon('search', 'sm')}${ix.backend === 'autorag' ? 'AutoRAG Agent' : (ragState(ix) === 'starting' ? 'AutoRAG 준비 중' : '로컬 검색')}</span>
-    <span class="eng-mini mask">${icon('shield', 'sm')}${esc(ENGINE_KO[(st.masking || {}).engine] || '마스킹 모델')}</span>
-    <span class="eng-mini qwen">${icon('cloud', 'sm')}Qwen ${esc(md.model || '미설정')}</span>
-    <span class="sep">|</span><span class="small" style="color:#9CA3AF">1–8 바로 실행 · 0 설정 · Esc 닫기</span>`;
+  const rag = ragState(ix);
+  const ragTxt = rag === 'on' ? '' : `<span class="sep">|</span>${fact('search', rag === 'starting' ? 'AutoRAG 준비 중' : '로컬 검색 (AutoRAG 꺼짐)', 'warn')}`;
+  bar.innerHTML = `${icon('lock', 'sm')}<span>${len ? `고른 글 ${len}자` : '고른 글 없음'}${piiTxt ? ' · ' + piiTxt : ''}</span>${ragTxt}
+    <span class="sep">|</span><span class="keys">1–8 바로 실행 · 0 설정 · Esc 닫기</span>`;
   bar.classList.remove('hidden');
 }
 
@@ -179,11 +175,9 @@ async function check() {
   R.busy = true;
   compactMode();
   const st = R.status || {};
-  const t0 = Date.now();
-  const waitBody = (txt, act) => `${engineStrip(st, { active: act, compact: true })}
-    <div class="waiting"><span class="spinner"></span><span>${esc(txt)}</span></div>
+  const waitBody = (txt) => `<div class="waiting"><span class="spinner"></span><span>${esc(txt)}</span></div>
     <div class="small sub">링을 닫아도 계속돼요. 끝나면 알려 드려요</div>`;
-  panelAt(panelShell('규칙 충돌 검사', waitBody('검사를 준비하는 중', 'search')));
+  panelAt(panelShell('규칙 충돌 검사', waitBody('검사를 준비하는 중')));
   R.cancel = { cancelled: false };
   try {
     const out = await runCheck(R.text, {
@@ -194,39 +188,30 @@ async function check() {
       onProgress: (txt, job) => {
         R.lastJob = job;
         const body = el('panel').querySelector('.body');
-        if (body) body.innerHTML = waitBody(txt, activeEngine(job) || 'all');
+        if (body) body.innerHTML = waitBody(txt);
       },
     });
     R.busy = false;
     if (!out.result) return;
     R.lastJob = out.job;
-    showCheckResult(out.result, out.job, Date.now() - t0);
+    showCheckResult(out.result, out.job);
   } catch (e) {
     R.busy = false;
     panelAt(panelShell('규칙 충돌 검사', `<div class="banner err">${esc(e.message)}</div>`));
   }
 }
 
-function showCheckResult(res, job, ms) {
+// 링 결과 카드: 사실 한 줄 · 카드 목록 · 가명 짝 · 버튼 2개 (판정 종류는 카드마다 붙어 있어 따로 세지 않는다)
+function showCheckResult(res, job) {
   const items = orderedItems(res);
-  const sum = summaryCounts(res);
-  const chips = SEVERITY.filter((k) => k !== 'BLOCKED' || sum[k])
-    .filter((k) => ['BLOCKED', 'CONFLICT', 'OUTDATED_REF', 'NORMAL', 'NO_EVIDENCE'].includes(k))
-    .map((k) => `<span class="chip ${k === 'CONFLICT' ? 'red' : k === 'OUTDATED_REF' ? 'amber' : k === 'NORMAL' ? 'safe' : ''}">${KIND[k].ko} ${sum[k] || 0}</span>`).join('');
-  const pairs = maskPairs(res).filter((p) => !p.hold);
-  const note = pairs.length
-    ? `<div class="restore-note">${icon('lock', 'sm')}<span>AI에게는 ${pairs.slice(0, 2).map((p) => `<span class="tok">${esc(p.token)}</span>`).join('·')}${pairs.length > 2 ? ` 등 ${pairs.length}건` : ''}로 보냈고, ${pairs.slice(0, 2).map((p) => `<b>${esc(p.real)}</b>`).join('·')}${pairs.length > 2 ? ' 등' : ''}은 이 화면에서만 되돌렸어요</span></div>`
-    : '';
   const body = `
-    ${engineStrip(R.status, { facts: callFacts(res), compact: true })}
-    <div class="sumchips">${callChips(res)}</div>
-    <div class="sumchips">${chips}</div>
+    ${checkFacts(res)}
     ${res.status === 'BLOCKED' ? `<div class="banner err">${icon('lock', 'sm')}개인정보가 남아 밖으로 보내지 않았어요</div>` : ''}
     ${items.map((it) => itemCard(it, { compact: true })).join('')}
-    ${note}`;
+    ${pairsRow(res)}`;
   const footer = `<button class="btn" id="copyRes">${icon('copy', 'sm')}결과 복사</button>
     <button class="btn primary" id="toMain">대시보드에서 자세히</button>`;
-  const p = panelAt(panelShell('규칙 충돌 검사', body, footer, secs(ms) || ''));
+  const p = panelAt(panelShell('규칙 충돌 검사', body, footer));
   bindResultActions(p, { onRule: (claim) => { R.text = claim; saveRule(); } });
   el('copyRes').addEventListener('click', async () => {
     const lines = items.map((it) => {
@@ -242,12 +227,15 @@ function showCheckResult(res, job, ms) {
 async function related() {
   R.busy = true;
   compactMode();
-  panelAt(panelShell('관련 문서 찾기', `${engineStrip(R.status, { active: 'search', compact: true })}<div class="waiting"><span class="spinner"></span>AutoRAG로 내 PC 문서에서 찾는 중</div>`));
+  const searching = ragState((R.status || {}).index) === 'off' ? '로컬 검색' : 'AutoRAG';
+  panelAt(panelShell('관련 문서 찾기', `<div class="waiting"><span class="spinner"></span>${searching}로 내 PC 문서에서 찾는 중</div>`));
   try {
     const r = await api('/api/related', { text: R.text, top_k: 6 });
-    const ix = r.backend === 'autorag' ? 'AutoRAG' : '로컬 검색';
-    const body = `<div class="sumchips"><span class="chip ${r.backend === 'autorag' ? 'blue' : 'amber'}">${icon('search', 'sm')}${ix} 검색 · ${r.items.length}개${secs(r.ms) ? ' · ' + secs(r.ms) : ''}</span>
-        <span class="chip safe">${icon('lock', 'sm')}내 PC 안에서만 검색 · 밖으로 보낸 것 없음</span></div>
+    const rag = r.backend === 'autorag';
+    const body = `${factsLine([
+        fact('search', `${rag ? 'AutoRAG' : '로컬'} 검색 · 문서 ${r.items.length}개${secs(r.ms) ? ' · ' + secs(r.ms) : ''}`, rag ? '' : 'warn'),
+        fact('lock', '내 PC 안에서만 검색 · 밖으로 보낸 것 없음'),
+      ])}
       ${r.items.map((h, i) => `<div class="hit"><b>[${i + 1}] ${esc(h.title)} <span class="small muted">${shortDate(h.date)}${h.has_history ? ' · 바뀐 이력 있음' : ''}</span></b>
         <div class="small">${esc((h.quote || '').slice(0, 140))}</div>
         ${h.original || h.file ? `<button class="src" data-open="${esc(h.original || h.file)}">원본 열기 ${icon('external', 'sm')}</button>` : ''}</div>`).join('') || '<div class="empty">찾은 문서가 없어요</div>'}`;
@@ -274,8 +262,7 @@ async function pseudoCopy() {
     const r = await api('/api/mask', { text: R.text, source: '가명으로 복사' });
     if (window.desk) await window.desk.copy(r.masked);
     const ok = r.check ? r.check.ok : true;
-    const body = `<div class="sumchips"><span class="chip violet">${icon('lock', 'sm')}가명 ${(r.spans || []).length}건</span>
-        <span class="chip ${ok ? 'safe' : 'red'}">${ok ? '보내기 전 검사 통과' : '검사에 걸림 · ' + esc((r.check.problems || []).join(', '))}</span></div>
+    const body = `${factsLine([maskFact((r.spans || []).length, { ok, problem: ok ? '' : '검사에 걸림 · ' + (r.check.problems || []).join(', ') })])}
       <div class="masked-box">${decorateTokens(r.masked, (r.spans || []).map((s) => s.token))}</div>
       <div class="small sub">클립보드에 가명 글을 넣었어요. 웹 AI 창에 그대로 붙여넣으면 돼요</div>`;
     panelAt(panelShell('가명으로 복사', body));
@@ -298,13 +285,13 @@ async function shareSummary() {
 async function ask() {
   R.busy = true;
   compactMode();
-  panelAt(panelShell('내 문서에 묻기', `${engineStrip(R.status, { active: 'all', compact: true })}<div class="waiting"><span class="spinner"></span>AutoRAG로 찾고, 가린 뒤 Qwen에 묻는 중</div>`));
+  panelAt(panelShell('내 문서에 묻기', '<div class="waiting"><span class="spinner"></span>AutoRAG로 찾고, 가린 뒤 Qwen에 묻는 중</div>'));
   try {
     const r = await api('/api/ask', { question: R.text, top_k: 6 });
     const body = `<div class="small sub">${icon('cloud', 'sm')} Qwen에 보낸 질문 (가명)</div>
       <div class="masked-box">${decorateTokens(r.masked_question || R.text, (r.spans || []).map((s) => s.token))}</div>
       <div><b>답</b><p style="margin:4px 0 0">${r.answer ? esc(r.answer) : (r.model_ready ? '근거에서 답을 찾지 못했어요. 지어내지 않았어요.' : '판정 모델이 연결되지 않아 찾은 문서만 보여 드려요.')}</p></div>
-      ${(r.sources || []).map((s) => `<div class="hit"><b>[${s.n}] ${esc(s.title)} <span class="small muted">${shortDate(s.date)}</span>${(r.cited || []).includes(s.n) ? ' <span class="chip blue">인용</span>' : ''}</b>
+      ${(r.sources || []).map((s) => `<div class="hit"><b>[${s.n}] ${esc(s.title)} <span class="small muted">${shortDate(s.date)}</span>${(r.cited || []).includes(s.n) ? ' <span class="chip">답에 인용</span>' : ''}</b>
         <div class="small">${esc((s.quote || '').slice(0, 140))}</div></div>`).join('')}`;
     panelAt(panelShell('내 문서에 묻기', body));
   } catch (e) { panelAt(panelShell('내 문서에 묻기', `<div class="banner err">${esc(e.message)}</div>`)); }
