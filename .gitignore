@@ -1,0 +1,10 @@
+node_modules/
+.venv/
+wheels/
+__pycache__/
+*.pyc
+.DS_Store
+# 개인 데이터는 절대 올리지 않음
+DeskAssistant-data/
+*.key
+.env
