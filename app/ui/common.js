@@ -58,12 +58,29 @@ function ago(ts) {
 // 마스킹 엔진 표시 이름 (서버 표기와 상관없이 같은 말로)
 const ENGINE_KO = { model: '마스킹 모델', KoMask: 'KoMask', rules: '규칙만' };
 
+// AutoRAG 상태: on | starting(아직 확인 전) | off
+function ragState(ix) {
+  ix = ix || {};
+  if (ix.backend === 'autorag') return 'on';
+  if (!ix.autorag || ix.autorag === 'NOT_CHECKED' || (ix.refreshing && !ix.indexed_at)) return 'starting';
+  return 'off';
+}
+
+// Qwen 판정을 못 했을 때 그 이유 (숨기지 않는다)
+const DEGRADED = {
+  QWEN_TIMEOUT: 'Qwen 응답이 25초를 넘겨',
+  QWEN_AUTH: 'Qwen API 키가 거절돼',
+  QWEN_KEY_MISSING: '판정 모델 키가 없어',
+  QWEN_TRANSPORT_ERROR: 'Qwen API에 연결하지 못해',
+  QWEN_BAD_JSON: 'Qwen 응답 형식이 맞지 않아',
+};
+
 /* ───── 판정 종류 ───── */
 const KIND = {
   BLOCKED: { ko: '보내지 않음', head: '밖으로 보내지 않았어요', cls: 'blocked' },
   CONFLICT: { ko: '충돌', head: '최신 기준과 달라요', cls: 'conflict' },
   OUTDATED_REF: { ko: '구버전', head: '예전 기준을 따르고 있어요', cls: 'outdated' },
-  RETRIEVAL_ONLY: { ko: '근거만', head: '근거만 찾았어요 (판정 모델 미연결)', cls: 'noev' },
+  RETRIEVAL_ONLY: { ko: '근거만', head: '근거만 찾았어요', cls: 'noev' },
   NO_EVIDENCE: { ko: '근거 없음', head: '기록에 없어요', cls: 'noev' },
   NORMAL: { ko: '정상', head: '최신 기준과 같아요', cls: 'normal' },
 };
@@ -149,7 +166,7 @@ function callChips(res) {
     : `Qwen 호출 0회 · ${res.status === 'BLOCKED' ? '보내기 전 검사에서 막음' : (f.model ? '근거가 없어 보내지 않음' : '판정 모델 미연결')}`;
   return `
     <span class="chip ${f.unverified ? 'red' : 'safe'}">${icon('lock', 'sm')}가명 처리 ${f.masked}건 · ${safeTxt}</span>
-    <span class="chip ${f.autorag && !f.local ? 'blue' : (f.local ? 'amber' : '')}">${icon('search', 'sm')}${esc(searchLabel(f))} 검색 ${f.candidates}건</span>
+    <span class="chip ${f.autorag && !f.local ? 'blue' : (f.local ? 'amber' : '')}">${icon('search', 'sm')}${esc(searchLabel(f))} 검색 ${f.searches}회 · 후보 ${f.candidates}건</span>
     <span class="chip ${f.calls ? 'qwen' : ''}">${icon('cloud', 'sm')}${qwen}</span>`;
 }
 
@@ -201,7 +218,7 @@ function itemBody(it, { compact = false } = {}) {
     return html;
   }
   if (it.kind === 'RETRIEVAL_ONLY') {
-    html += '<p class="why">판정 모델이 연결되지 않아 찾은 근거만 보여 드려요.</p>';
+    html += `<p class="why">${esc(DEGRADED[it.degraded_reason] || '판정하지 못해')} 찾은 근거만 보여 드려요. 지어내지 않았어요.</p>`;
   }
 
   const firm = it.kind === 'CONFLICT' || it.kind === 'OUTDATED_REF';
@@ -253,10 +270,18 @@ function engineStrip(status, { active = null, facts = null, compact = false } = 
       <span class="eng-ic">${icon(ic)}</span>
       <span class="eng-t"><b>${name}</b><small>${sub}</small></span>
     </div>`;
+  if (compact) {
+    const short = {
+      mask: facts ? `가명 ${facts.masked}건` : '내 PC',
+      rag: facts ? (facts.autorag ? `검색 ${facts.searches}회` : '로컬 검색') : (ragOn ? `문서 ${docs}개` : (ragState(ix) === 'starting' ? '준비 중' : '꺼짐')),
+      qwen: facts ? `${facts.calls}회` : esc(md.model || '미설정'),
+    };
+    return `<div class="engines compact">${node('mask', 'mask', 'shield', '마스킹', short.mask, m.connected !== false)}<span class="eng-arrow">${icon('arrow', 'sm')}</span>${node('search', 'rag', 'search', 'AutoRAG', short.rag, facts ? facts.autorag : ragOn)}<span class="eng-arrow">${icon('arrow', 'sm')}</span>${node('judge', 'qwen', 'cloud', 'Qwen API', short.qwen, facts ? facts.calls > 0 : md.ready)}</div>`;
+  }
   const maskSub = facts ? `가명 ${facts.masked}건 · 내 PC` : `${esc(ENGINE_KO[m.engine] || m.label || '마스킹 모델')} · 내 PC`;
   const ragSub = facts
     ? `${facts.autorag ? '' : '로컬 · '}검색 ${facts.searches}회 · 후보 ${facts.candidates}개`
-    : (ragOn ? `색인 문서 ${docs}개${(ix.message || '').includes('상주') ? ' · 상주 검색' : ''}` : '꺼짐 · 로컬 검색으로');
+    : (ragOn ? `색인 문서 ${docs}개${(ix.message || '').includes('상주') ? ' · 상주 검색' : ''}` : (ragState(ix) === 'starting' ? '준비 중' : '꺼짐 · 로컬 검색으로'));
   const qwenSub = facts
     ? `${esc(facts.model || md.model || '')} · 호출 ${facts.calls}회`
     : (md.ready ? `${esc(md.model || '')}${host ? ' · ' + esc(host) : ''}` : '키 또는 주소 없음');
@@ -277,10 +302,11 @@ function activeEngine(job) {
 }
 
 /* ───── 진행 문구 ───── */
-function progressText(job, modelName) {
+function progressText(job, modelName, searchBackend) {
   const p = job.progress || {};
   const model = p.model || modelName || '';
-  const search = p.search === 'local' ? '로컬 검색으로' : 'AutoRAG로';
+  const backend = p.search || searchBackend || 'autorag';
+  const search = backend === 'autorag' ? 'AutoRAG로' : '로컬 검색으로';
   switch (job.step) {
     case 'queued': return '검사를 준비하는 중';
     case 'mask': return '내 PC에서 개인정보를 가리는 중';
@@ -292,13 +318,13 @@ function progressText(job, modelName) {
 }
 
 // 검사: 서버 작업(/api/jobs)으로 돌리고 진행을 알려 준다. 작업 API 가 없으면 /api/check 로 한 번에
-async function runCheck(draft, { origin = 'main', onProgress, modelName, signal } = {}) {
+async function runCheck(draft, { origin = 'main', onProgress, modelName, searchBackend, signal } = {}) {
   let job;
   try {
     job = await api('/api/jobs', { kind: 'check', draft, origin });
   } catch (e) {
     if (!/없는 주소|404/.test(e.message)) throw e;
-    onProgress && onProgress('내 PC에서 가리고, AutoRAG로 찾고, Qwen으로 판정하는 중');
+    onProgress && onProgress(`내 PC에서 가리고, ${searchBackend === 'local' ? '로컬 검색' : 'AutoRAG'}로 찾고, Qwen으로 판정하는 중`);
     return { result: await api('/api/check', { draft, session_id: `UI-${Date.now()}` }), job: null };
   }
   for (;;) {
@@ -308,7 +334,7 @@ async function runCheck(draft, { origin = 'main', onProgress, modelName, signal 
     }
     const j = await api(`/api/jobs/${job.id}`);
     if (j.status === 'running') {
-      onProgress && onProgress(progressText(j, modelName), j);
+      onProgress && onProgress(progressText(j, modelName, searchBackend), j);
       await sleep(400);
       continue;
     }

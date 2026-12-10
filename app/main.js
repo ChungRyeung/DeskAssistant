@@ -136,7 +136,9 @@ function createMain() {
 function createRing() {
   state.ring = new BrowserWindow({
     show: false, frame: false, transparent: true, backgroundColor: '#00000000', resizable: false, movable: false,
-    skipTaskbar: true, alwaysOnTop: true, hasShadow: false, fullscreenable: false, focusable: true, webPreferences,
+    skipTaskbar: true, alwaysOnTop: true, hasShadow: false, fullscreenable: false, focusable: true,
+    // 링을 닫아도 검사 진행을 계속 받아야 하므로 숨겨진 창의 타이머를 늦추지 않는다
+    webPreferences: { ...webPreferences, backgroundThrottling: false },
   });
   state.ring.setAlwaysOnTop(true, 'screen-saver');
   state.ring.loadURL(pageUrl('overlay.html'));
@@ -316,7 +318,7 @@ async function screenshots(dir) {
   // 사용자 화면을 가리지 않도록 화면 밖에 띄운다
   state.main.setBounds({ x: -6000, y: 0, width: 1360, height: 880 });
   state.main.showInactive();
-  await wait(2500);
+  await wait(Number(process.env.DESK_SHOT_BOOT) || 2500); // AutoRAG 상주 준비를 기다릴 때 늘린다
   const routes = (process.env.DESK_SHOT_ROUTES || 'check').split(',').filter(Boolean);
   for (const r of routes) {
     await state.main.webContents.executeJavaScript(`location.hash = ${JSON.stringify('#' + r)}`);
@@ -325,11 +327,17 @@ async function screenshots(dir) {
     fs.writeFileSync(path.join(dir, `main-${r.replace(/[^\w-]/g, '_')}.png`), img.toPNG());
   }
   if (process.env.DESK_SHOT_RING) {
-    clipboard.writeText('');
-    await openRing();
-    state.ring.webContents.send('desk:ring-open', { text: process.env.DESK_SHOT_RING, x: 700, y: 420, run: process.env.DESK_SHOT_RUN });
-    await wait(Number(process.env.DESK_SHOT_RING_WAIT) || 2000);
+    // 고른 글 가져오기(앞 창에 Ctrl+C)는 건너뛰고, 링도 화면 밖에 띄운다
+    state.ring.setBounds({ x: -6000, y: 0, width: 1360, height: 880 });
+    state.ring.showInactive();
+    state.ring.webContents.send('desk:ring-open', { text: process.env.DESK_SHOT_RING, x: 560, y: 420 });
+    await wait(1500);
     fs.writeFileSync(path.join(dir, 'ring.png'), (await state.ring.webContents.capturePage()).toPNG());
+    if (process.env.DESK_SHOT_RUN) {
+      await state.ring.webContents.executeJavaScript(`run(${JSON.stringify(process.env.DESK_SHOT_RUN)})`);
+      await wait(Number(process.env.DESK_SHOT_RING_WAIT) || 2000);
+      fs.writeFileSync(path.join(dir, 'ring-result.png'), (await state.ring.webContents.capturePage()).toPNG());
+    }
   }
   state.quitting = true;
   app.quit();

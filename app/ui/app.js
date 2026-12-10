@@ -68,6 +68,7 @@ function indexPill() {
   if (ix.backend === 'autorag') {
     return `<span id="indexPill" class="pill ok" title="${esc(ix.message || '')}">${icon('search', 'sm')}AutoRAG 색인 ${ix.refreshing ? '갱신 중' : '최신'} · 문서 ${docs}개</span>`;
   }
+  if (ragState(ix) === 'starting') return `<span id="indexPill" class="pill" title="${esc(ix.message || '')}"><span class="spinner"></span>AutoRAG 준비 중 · 문서 ${docs}개</span>`;
   return `<span id="indexPill" class="pill warn" title="${esc(ix.message || '')}">${icon('alert', 'sm')}로컬 검색 (AutoRAG 꺼짐) · 문서 ${docs}개</span>`;
 }
 
@@ -203,6 +204,7 @@ async function startCheck() {
     const out = await runCheck(draft, {
       origin: 'main',
       modelName: model,
+      searchBackend: (S.status?.index || {}).backend,
       onProgress: (txt, job) => {
         S.progress = txt;
         const el = $('#progressText');
