@@ -59,7 +59,7 @@
 
 ## 4. AutoRAG Agent 연동
 
-AutoRAG(`@autorag/librarian`) = **기본 검색 경로**. 아래 코드는 모두 `electrone_version/backend/` 기준.
+AutoRAG(`@autorag/librarian`) = **기본 검색 경로**. 아래 코드는 모두 `backend/` 기준.
 
 | 기능 | 동작 | 코드 |
 |---|---|---|
@@ -108,19 +108,18 @@ git lfs install
 git clone https://github.com/ChungRyeung/DeskAssistant.git
 cd DeskAssistant
 git lfs pull                      # mask_model/ 모델 파일
-
-cd electrone_version
 .\start.bat
 ```
 
 `start.bat`이 처음 한 번 아래를 자동으로 합니다.
 - `.env.example`을 `.env`로 복사
 - `.venv`를 만들고 `requirements.txt`(onnxruntime·tokenizers·numpy·pypdf) 설치
-- Electron 설치 후 앱 실행
+- `npm install`로 Electron과 AutoRAG(`@autorag/librarian`, Node 24 이상일 때) 설치 후 앱 실행
+- 패키지가 덜 깔렸으면 앱을 끄고 `install-packages.bat`으로 `.venv`만 다시 설치
 
 ### Qwen API 설정
 
-`electrone_version\.env`에 넣습니다(`.env`는 `.gitignore`로 막혀 올라가지 않음).
+저장소 폴더의 `.env`에 넣습니다(`.env`는 `.gitignore`로 막혀 올라가지 않음).
 
 ```
 QWEN_API_KEY=<API 키>
@@ -132,11 +131,7 @@ QWEN_MODEL=qwen3.8-flash
 
 ### AutoRAG 설치
 
-```powershell
-.\setup-autorag.bat               # electrone_version\AutoRAG-main 빌드 (Bun 필요)
-npm install -g @autorag/librarian # Bun이 없을 때
-```
-
+- `start.bat`이 Node 24 이상이면 `@autorag/librarian`(2.17.0)을 `node_modules`에 설치. 따로 설치할 때는 `npm install`
 - 첫 실행 시 AutoRAG 임베딩 모델 다운로드·색인으로 수 분 소요 → 화면에 "AutoRAG 준비 중"
 - AutoRAG가 없거나 실패하면 로컬 2-gram 검색으로 계속 동작
 
@@ -146,10 +141,15 @@ npm install -g @autorag/librarian # Bun이 없을 때
 - 앱에서 **설정 → 데이터 → 예시 자료 넣기**로 불러옴
 - 문서 폴더 기본값: `%USERPROFILE%\DeskAssistant\data` (변경: `DESK_DATA_DIR`)
 
+### 연결 폴더
+
+- 파일 관리자에서 폴더를 연결하면 1분마다 새 파일을 넣음
+- 드라이브 전체(`D:\`)·`C:\Windows`·`Program Files`·`AppData`·사용자 폴더 전체는 연결 불가
+- 연결 끊기: 왼쪽 폴더 목록에서 **우클릭 → 연결 끊기** (앱 목록·AutoRAG 색인에서만 빠지고 원본 파일은 그대로)
+
 ### 서버만 실행 (Electron 없이)
 
 ```powershell
-cd electrone_version
 .venv\Scripts\python backend\server.py --seed
 ```
 
@@ -159,11 +159,10 @@ cd electrone_version
 ### 테스트
 
 ```powershell
-cd electrone_version
 .venv\Scripts\python -X utf8 -m unittest discover -s backend/tests
 ```
 
-- 테스트 15개, 외부 전송 없음
+- 외부 전송 없음
 - 검증 항목: **Qwen으로 나간 요청 본문에 실명·연락처 미포함**, 문서 보관·검색은 원문 유지, 가명 요약·MCP 응답 마스킹
 
 ### 주요 환경변수
@@ -185,26 +184,38 @@ cd electrone_version
 ## 7. 저장소 구조
 
 ```
-electrone_version/    DeskAssistant 앱
-  app/                  Electron 앱 (창·트레이·전역 단축키, 화면은 app/ui/)
-  backend/              로컬 서버
-    server.py             HTTP API (127.0.0.1)
-    retrieval.py          AutoRAG 검색 · 색인 · 로컬 대체 검색
-    autorag_daemon.mjs    AutoRAG 상주 검색 프로세스
-    masker.py             마스킹 · 복원 · 보류함 · 전송 전 재검사
-    maskmodel.py          마스킹 모델 로드·추론 (onnxruntime)
-    judge.py              초안 검사 · 관련 문서 · 묻기, Qwen 호출
-    pipeline.py           판정 규칙
-    vault.py              문서 보관(최신판·이력), 폴더 감시
-    sources.py            연결 폴더 · 색인 상태 · 폴더 동기화
-    mcp_server.py         읽기 전용 MCP 서버
-    tests/                테스트
-  AutoRAG-main/         AutoRAG 소스
-  Pretendard-1.3.9/     화면 글꼴
-  start.bat  setup-autorag.bat  requirements.txt  .env.example
+app/                  Electron 앱
+  main.js  preload.js   창·트레이·전역 단축키, 선택한 글 가져오기(selection.ps1)
+  ui/                   화면
+    index.html  app.js    메인 창 (화면 이동·공통 상태)
+    screens/              화면별 코드 (초안 검사·파일 관리자·문서함·보류함·AI 공유·액션 링·설정)
+    overlay.html  overlay.js  actions.js   액션 링
+    common.js  icons.js  styles.css  fonts/
+backend/              로컬 서버 (127.0.0.1)
+  server.py             HTTP API
+  config.py             경로·설정
+  retrieval.py          AutoRAG 검색 · 색인 · 로컬 대체 검색
+  autorag_daemon.mjs    AutoRAG 상주 검색 프로세스
+  masker.py             마스킹 · 복원 · 보류함 · 전송 전 재검사
+  maskmodel.py          마스킹 모델 로드·추론 (onnxruntime)
+  qwen.py               Qwen 호출 (보내기 전 재검사 포함)
+  judge.py              초안 검사
+  answer.py             관련 문서 · 묻기 · 액션 링 작업
+  pipeline.py           판정 규칙 · 금지 표식
+  corpus.py             문서 쪼개기 · 2-gram
+  extract.py            파일에서 글 뽑기 (md·txt·docx·pdf·eml·json 등)
+  vault.py              문서 보관(최신판·이력), 폴더 감시
+  sources.py            연결 폴더 · 색인 상태 · 폴더 동기화
+  files.py              파일 관리자 목록·미리보기
+  share.py              AI 공유용 가명 요약
+  seed.py               예시 자료 넣기
+  mcp_server.py         읽기 전용 MCP 서버
+  tests/                테스트
+scripts/              Electron 설치 보조
 mask_model/           마스킹 모델 (ONNX int8, Git LFS) · 모델 카드
 eval/                 시연·평가용 가상 문서
 asset/                README 그림
+start.bat  install-packages.bat  requirements.txt  package.json  .env.example
 ```
 
 ---

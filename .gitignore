@@ -1,10 +1,14 @@
+# 의존성·빌드
 node_modules/
 .venv/
 wheels/
 __pycache__/
 *.pyc
+.ruff_cache/
+.pytest_cache/
 .DS_Store
-# 개인 데이터는 절대 올리지 않음
-DeskAssistant-data/
-*.key
+# 키·개인 데이터는 절대 올리지 않음
 .env
+*.key
+DeskAssistant-data/
+mask_model.zip
