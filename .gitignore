@@ -8,3 +8,11 @@ __pycache__/
 DeskAssistant-data/
 *.key
 .env
+
+# 시연 데이터 폴더에서 앱을 돌리면 생기는 것 (실행 기록·색인·설정)은 올리지 않음
+eval/live/data/.autorag/
+eval/live/data/inbox/
+eval/live/data/private/*
+!eval/live/data/private/docs.json
+!eval/live/data/private/mapping.json
+!eval/live/data/private/hold.json
