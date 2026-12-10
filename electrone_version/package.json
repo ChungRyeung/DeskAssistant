@@ -11,5 +11,13 @@
   },
   "devDependencies": {
     "electron": "^33.2.1"
+  },
+  "overrides": {
+    "extract-zip": {
+      "yauzl": "3.4.0"
+    }
+  },
+  "optionalDependencies": {
+    "@autorag/librarian": "2.17.0"
   }
 }

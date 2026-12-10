@@ -87,7 +87,9 @@ def load(model_dir, threads=4):
         opts = ort.SessionOptions()
         # 코어 수보다 스레드를 많이 주면 오히려 크게 느려진다
         import os
-        opts.intra_op_num_threads = max(1, min(int(threads), os.cpu_count() or 2))
+        # 절반 코어까지만 쓴다: 모델이 도는 동안에도 다른 프로그램·화면이 버벅이지 않게
+        opts.intra_op_num_threads = max(1, min(int(threads), (os.cpu_count() or 2) // 2))
+        opts.inter_op_num_threads = 1
         # AVX2 CPU에서 동적 int8 행렬곱 중간값 포화로 점수가 틀어지는 것을 막는다
         opts.add_session_config_entry("session.x64quantprecision", "1")
         sess = ort.InferenceSession(str(weights), opts, providers=["CPUExecutionProvider"])

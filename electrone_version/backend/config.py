@@ -46,6 +46,8 @@ def _first_dir(*cands):
 
 
 def _default_autorag_cmd():
+    """'autorag' 이면 retrieval 이 node_modules/@autorag/librarian(npm install 로 깔림)을 먼저 쓴다.
+    AutoRAG-main 을 직접 빌드했으면 그 결과를 쓴다."""
     js = PROJECT_DIR / "AutoRAG-main" / "dist" / "cli" / "index.js"
     return str(js) if js.is_file() else "autorag"
 

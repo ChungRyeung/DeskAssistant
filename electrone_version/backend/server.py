@@ -147,6 +147,8 @@ def _doc_detail(doc_id, masked=False):
 
 def _settings(body):
     patch = {k: v for k, v in body.items() if k != "qwen_api_key"}
+    if isinstance(patch.get("sources"), list):
+        patch["sources"] = [x for x in patch["sources"] if not sources.check_source(x) or not Path(x).exists()]
     out = config.save_settings(patch)
     if any(k in body for k in ("mask_model_dir", "mask_model_enabled", "mask_threads")):
         def reload():
@@ -277,14 +279,22 @@ def route(method, path, q, body):
     if post and p == "/api/sources/add":
         cur = list(config.load_settings().get("sources") or [])
         path = str(Path(body["path"]).resolve())
-        if not Path(path).is_dir():
-            raise ValueError("폴더를 찾지 못했어요")
+        why = sources.check_source(path)
+        if why:
+            raise ValueError(why)
         if path not in cur:
             cur.append(path)
         return _settings({"sources": cur})
     if post and p == "/api/sources/remove":
-        cur = [x for x in (config.load_settings().get("sources") or []) if x != body.get("path")]
-        return _settings({"sources": cur})
+        target = body.get("path") or ""
+        norm = lambda x: os.path.normcase(os.path.abspath(x)).rstrip("\\/")
+        cur = [x for x in (config.load_settings().get("sources") or []) if norm(x) != norm(target)]
+        out = _settings({"sources": cur})
+        sources.forget(target)   # 다시 연결하면 처음부터 다시 읽게
+        removed = vault.remove_docs_from([target], keep_roots=cur) if body.get("purge", True) else 0
+        vault.log_activity("sync", f"‘{Path(target).name or target}’ 폴더 연결을 끊었어요"
+                                   f"{f' · 검색에서 뺀 문서 {removed}개 (원본 파일은 그대로)' if removed else ''}")
+        return {**out, "removed": removed}
     if p == "/api/files/list":
         return files.listdir(q["path"][0])
     if p == "/api/files/preview":
@@ -398,6 +408,7 @@ def main(argv=None):
             vault.prewarm()  # 검색 조각을 미리 훑어 둔다 (한 번 훑은 조각은 디스크 캐시에 남는다)
     threading.Thread(target=boot_mask, daemon=True).start()
     vault.migrate_plain()
+    sources.cleanup_bad_sources()
     if a.seed and not vault.catalog():
         seed.load_examples()
     retrieval.reload_local()

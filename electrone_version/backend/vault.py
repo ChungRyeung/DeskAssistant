@@ -36,18 +36,45 @@ TITLE_GUESS_FMTS = {"Word", "한글", "PDF", "텍스트"}
 
 
 # ── JSON·활동 ───────────────────────────────────────────
+# 카탈로그·이력은 파일이 바뀔 때만 다시 읽는다 (문서가 많으면 읽기만으로 화면이 버벅인다)
+_jcache = {}
+
+
+def _read_cached(path, default):
+    try:
+        st = os.stat(path)
+        sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return default
+    hit = _jcache.get(str(path))
+    if hit and hit[0] == sig:
+        return hit[1]
+    data = config.read_json(path, default)
+    _jcache[str(path)] = (sig, data)
+    return data
+
+
+def _write_cached(path, data):
+    config.write_json(path, data)
+    try:
+        st = os.stat(path)
+        _jcache[str(path)] = ((st.st_mtime_ns, st.st_size), data)
+    except OSError:
+        _jcache.pop(str(path), None)
+
+
 def catalog():
-    cat = config.read_json(CATALOG, {})
+    cat = _read_cached(CATALOG, {})
     return cat if isinstance(cat, dict) else {}
 
 
 def history_db():
-    db = config.read_json(HISTORY_FILE, {})
+    db = _read_cached(HISTORY_FILE, {})
     return db if isinstance(db, dict) else {}
 
 
 def _save_catalog(cat):
-    config.write_json(CATALOG, cat)
+    _write_cached(CATALOG, cat)
 
 
 def log_activity(kind, text, **extra):
@@ -381,7 +408,7 @@ def _rebuild_family(d, cat=None):
         db[doc_id] = entries
     else:
         db.pop(doc_id, None)
-    config.write_json(HISTORY_FILE, db)
+    _write_cached(HISTORY_FILE, db)
 
 
 # ── 넣기 ────────────────────────────────────────────────
@@ -401,11 +428,15 @@ def ingest_file(path, original=None, quiet=False):
     try:
         ex = extract.extract(p)
     except extract.Unsupported as e:
-        log_activity("skip", f"{name}: {e}")
+        if not quiet:
+            log_activity("skip", f"{name}: {e}")
         return {"status": "unsupported", "file": name, "message": str(e)}
     raw = ex["text"]
     if not raw.strip():
         return {"status": "empty", "file": name, "message": "글자를 찾지 못했어요"}
+    if quiet and len(raw) > 200_000:
+        # 폴더 동기화로 들어온 아주 긴 글(로그·덤프)은 넣지 않는다. 직접 넣으면 받는다.
+        return {"status": "unsupported", "file": name, "message": "너무 길어서 건너뛰었어요"}
 
     with _lock:
         cat = catalog()
@@ -537,6 +568,58 @@ def add_rule(text):
             "saved_at": time.time()}
 
 
+# ── 문서 빼기 (연결을 끊은 폴더에서 넣은 것) ─────────────
+def _under_any(path, roots):
+    p = os.path.normcase(os.path.abspath(path or ""))
+    for r in roots:
+        r = os.path.normcase(os.path.abspath(r)).rstrip("\\/")
+        if p == r or p.startswith(r + os.sep):
+            return True
+    return False
+
+
+def _ours(path):
+    """앱 데이터 폴더(볼트) 안의 사본인가. 그 밖의 파일(사용자 원본)은 절대 지우지 않는다."""
+    return _under_any(path, [str(config.DATA_DIR)])
+
+
+def remove_docs_from(roots, keep_roots=()):
+    """원본이 roots 아래에만 있는 문서를 볼트에서 뺀다. 원본 파일은 건드리지 않는다. 뺀 문서 수."""
+    removed = 0
+    with _lock:
+        cat = catalog()
+        db = history_db()
+        for doc_id in list(cat):
+            d = cat[doc_id]
+            if d.get("kind") == "rule":
+                continue
+            origs = [v.get("original") for v in d.get("versions") or [] if v.get("original")]
+            if not origs or not all(_under_any(o, roots) and not _under_any(o, keep_roots) for o in origs):
+                continue
+            for v in d.get("versions") or []:
+                f = v.get("file")
+                if f and _ours(f) and os.path.isfile(f):
+                    try:
+                        os.remove(f)
+                    except OSError:
+                        pass
+            lf = d.get("latest_file")
+            if lf and _ours(lf) and os.path.isfile(lf):
+                try:
+                    os.remove(lf)
+                except OSError:
+                    pass
+            cat.pop(doc_id, None)
+            db.pop(doc_id, None)
+            removed += 1
+        if removed:
+            _save_catalog(cat)
+            _write_cached(HISTORY_FILE, db)
+    if removed:
+        _notify()
+    return removed
+
+
 # ── 예전 데이터 옮기기 (넣을 때 가리던 버전 → 원문 저장) ─────
 def migrate_plain():
     """예전 판(가린 글로 저장)을 가명표로 되돌려 원문으로 다시 쓴다. 옮긴 문서 수."""
@@ -572,12 +655,12 @@ def recount_pii():
     for doc_id, d in catalog().items():
         for i, v in enumerate(d.get("versions") or []):
             if v.get("pii_engine") != eng:
-                todo.append((doc_id, i, v.get("sha"), v.get("body") or ""))
+                todo.append((doc_id, i, v.get("sha"), (v.get("body") or "")[:20000]))
     results = {}
     for doc_id, i, sha, body in todo:
         sp = masker.learn(body)
         results[(doc_id, i, sha)] = (sum(1 for f in sp if not f["hold"]), sum(1 for f in sp if f["hold"]))
-        time.sleep(0.02)
+        time.sleep(0.05)
     if not results:
         return 0
     with _lock:
@@ -599,8 +682,8 @@ def prewarm(doc_ids=None):
     cat = catalog()
     for doc_id in (doc_ids or list(cat)):
         d = cat.get(doc_id) or {}
-        texts = [d.get("title") or ""] + [c.get("text") or "" for c in d.get("chunks") or []]
-        _prewarm_q.extend(t for t in texts if t.strip())
+        texts = [d.get("title") or ""] + [c.get("text") or "" for c in (d.get("chunks") or [])[:300]]
+        _prewarm_q.extend(t for t in texts if t.strip() and len(t) <= 6000)
     _prewarm_ev.set()
 
 
@@ -615,7 +698,7 @@ def start_prewarm_loop():
                     masker.detect(t)
                 except Exception:
                     pass
-                time.sleep(0.005)
+                time.sleep(0.03)  # 뒤에서 천천히: 앞에서 하는 검사·화면을 막지 않게
             try:
                 if masker.engine_status()["model"]:
                     recount_pii()
