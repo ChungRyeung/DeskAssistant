@@ -55,8 +55,12 @@ def summary(include=None, scope="all"):
             lines.append("  (" + " · ".join(meta) + ")")
             items += 1
     lines.append("※ 이름·연락처는 가명입니다. 기록에 없는 내용은 추측하지 마세요.")
-    text = "\n".join(lines)
-    return {"text": text, "chars": len(text), "items": items, "check": masker.outbound_check(text)}
+    # 원문으로 만든 뒤 가린다. 안전 재검사를 통과하지 못하면 글을 돌려주지 않는다
+    text = masker.mask("\n".join(lines), register_hold=False)["masked"]
+    check = masker.outbound_check(text)
+    if not check.get("ok"):
+        return {"text": None, "chars": 0, "items": items, "check": check}
+    return {"text": text, "chars": len(text), "items": items, "check": check}
 
 
 def mcp_config():
