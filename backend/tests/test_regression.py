@@ -99,7 +99,21 @@ class Regression(unittest.TestCase):
         for h in res["hits"]:
             self.assertNotIn(t["expect"]["no_hit_content_contains"], h["content"])
 
+    def test_mask_model_in_use(self):
+        """사전학습 마스킹 모델이 연결되어 이름·회사를 직접 찾는다 (규칙만으로 돌지 않는다)."""
+        st = masker.engine_status()
+        self.assertEqual(st["engine"], "model", st.get("error"))
+        found = {f["real"]: f for f in masker.detect("누리솔 검수팀 박서윤 매니저에게 시안을 보냈어요.")}
+        self.assertEqual((found["누리솔"]["engine"], found["누리솔"]["kind"]), ("model", "ORG"))
+        self.assertEqual((found["박서윤"]["engine"], found["박서윤"]["kind"]), ("model", "PERSON"))
+
     def test_hold_queue(self):
+        # 보류함 흐름(보류 → 결정 → 기억)을 본다. 마스킹 모델은 '누리솔'을 회사로 확신해 보류하지 않으므로
+        # 이 시험만 규칙 경로(애매한 회사 단서 → 보류)로 돌린다
+        masker._try_model()
+        saved = masker._model["ok"]
+        masker._model["ok"] = False
+        self.addCleanup(masker._model.__setitem__, "ok", saved)
         t = TD["test_hold_queue"]
         m = masker.mask(t["text"])
         self.assertIn(t["expect"]["masked_contains"], m["masked"])

@@ -502,8 +502,9 @@ def check(draft, mode="claims", progress=None):
     steps = []
     t0 = time.time()
     m = masker.mask(draft, source="초안 검사", context_label="초안 검사")
+    eng = masker.engine_status()
     steps.append({"key": "mask", "title": "내 PC에서 개인정보 가리기",
-                  "engine": "KoMask" if masker.komask_status().get("connected") else "로컬 규칙",
+                  "engine": eng["label"], "engine_id": eng["engine"],
                   "ms": int((time.time() - t0) * 1000),
                   "spans": len(m["spans"]), "holds": len(m["holds"])})
     base = {"session_id": None, "masked_draft": m["masked"], "spans": m["spans"], "holds": m["holds"]}

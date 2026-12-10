@@ -245,6 +245,75 @@ def komask_status():
             "error": _komask["error"]}
 
 
+# ── 마스킹 모델 (backend/masking) ───────────────────────
+# 이름·회사·주소처럼 형식이 없는 정보는 마스킹 모델이 찾는다. 정형 정보는 아래 규칙이 계속 찾는다.
+# 모델이 없거나 꺼져 있거나 실패하면 규칙으로 계속 돌고, 그 사실을 상태에 그대로 적는다.
+_model = {"tried": False, "ok": False, "masker": None, "tau_high": None, "error": None}
+_model_lock = threading.Lock()
+MODEL_KIND = {
+    "PERSON": "PERSON", "ORGANIZATION": "ORG",
+    "STREET_ADDRESS": "ADDRESS", "POSTCODE": "ADDRESS",
+    "PHONE": "PHONE", "EMAIL": "EMAIL",
+    "BANK_ACCOUNT": "ACCOUNT", "CREDIT_CARD": "CARD", "CREDIT_CARD_CVV": "CARD",
+    "NATIONAL_ID": "RRN", "SECRET": "APIKEY", "PASSWORD": "APIKEY",
+}  # 나머지(여권·면허·계정 등)는 "번호"
+_RE_TOKEN_IN_TEXT = re.compile(
+    r"(?:" + "|".join(map(re.escape, set(KIND_LABEL.values()) | {"정보"})) + r")_[A-Z0-9]+(?![A-Za-z0-9])"
+)
+
+
+def _try_model():
+    with _model_lock:
+        if _model["tried"]:
+            return
+        _model["tried"] = True
+        try:
+            from masking import MaskConfig, ModelMasker
+            cfg = MaskConfig.from_env()
+            if not cfg.model_enabled:
+                _model["error"] = "MASK_MODEL_ENABLED=0 (규칙만 사용)"
+                return
+            _model["masker"] = ModelMasker(cfg)
+            th = config.read_json(cfg.onnx_dir / "thresholds.json", {})
+            _model["tau_high"] = th.get("tau_high") if isinstance(th, dict) else None
+            _model["ok"] = True
+        except Exception as e:
+            _model["error"] = f"마스킹 모델을 불러오지 못함: {type(e).__name__}: {e}"[:200]
+
+
+def model_status():
+    _try_model()
+    return {"connected": _model["ok"], "error": _model["error"]}
+
+
+def engine_status():
+    """화면용: 지금 이름을 찾는 엔진. 모델이 없으면 규칙만이라고 숨기지 않고 말한다."""
+    mdl, km = model_status(), komask_status()
+    name = "model" if mdl["connected"] else ("KoMask" if km["connected"] else "rules")
+    label = {"model": "마스킹 모델", "KoMask": "KoMask", "rules": "로컬 규칙"}[name]
+    error = None if name == "model" else (km["error"] if name == "KoMask" else (mdl["error"] or km["error"]))
+    return {"engine": name, "label": label, "connected": name != "rules",
+            "ner": name == "model" or km["ner"], "error": error}
+
+
+def _model_findings(text, add):
+    tau_high = _model["tau_high"]
+    # 글에 이미 들어 있는 가명(인물_A 등)은 모델이 다시 가리지 않게 한다
+    protect = [m.span() for m in _RE_TOKEN_IN_TEXT.finditer(text)]
+    for sp in _model["masker"].detect(text):
+        if any(sp.start < b and a < sp.end for a, b in protect):
+            continue
+        kind = MODEL_KIND.get(sp.label, "ID")
+        s, e = sp.start, sp.end
+        if kind in LETTER_KINDS:
+            e = s + len(_strip_josa(text[s:e]))
+        hold = tau_high is not None and sp.score < tau_high
+        reason = ""
+        if hold:
+            reason = HOLD_REASON_NAME if kind in LETTER_KINDS else HOLD_REASON_DEFAULT
+        add(s, e, kind, float(sp.score), hold=hold, reason=reason, engine="model")
+
+
 def _komask_findings(text, add):
     try:
         for r in _komask["rule"](text) or []:
@@ -302,7 +371,7 @@ def _structured(text, add):
         add(m.start(), m.end(), "ADDRESS", 0.5, hold=True, reason=HOLD_REASON_PLACE)
 
 
-def _names(text, add):
+def _names(text, add, org_cues=True):
     n = len(text)
     # 호칭 단서
     for i in range(n):
@@ -338,8 +407,8 @@ def _names(text, add):
             w = _strip_josa(c.group(0))
             if name_ok(w):
                 add(base + c.start(), base + c.start() + len(w), "PERSON", 0.85)
-    # 회사 단서
-    for m in RE_ORG_CUE.finditer(text):
+    # 회사 단서 (마스킹 모델이 돌면 회사 이름은 모델이 정한다)
+    for m in RE_ORG_CUE.finditer(text if org_cues else ""):
         if m.group(1) not in STOP_WORDS:
             add(m.start(1), m.end(1), "ORG", 0.58, hold=True, reason=HOLD_REASON_NAME)
 
@@ -377,8 +446,18 @@ def detect(text):
                       "confidence": conf, "hold": bool(hold), "reason": reason,
                       "engine": engine})
 
+    # 마스킹 모델을 먼저 넣는다: 같은 자리를 규칙도 찾으면 모델 결과가 남는다
+    _try_model()
+    model_on = _model["ok"]
+    if model_on:
+        try:
+            _model_findings(text, add)
+        except Exception as e:
+            # 이 글은 규칙으로 계속 가린다. 오류 메시지에 원문이 섞일 수 있어 종류만 남긴다
+            _model["error"] = f"마스킹 모델 실행 오류, 규칙으로 계속: {type(e).__name__}"
+            model_on = False
     _structured(text, add)
-    _names(text, add)
+    _names(text, add, org_cues=not model_on)
     _try_komask()
     if _komask["ok"]:
         _komask_findings(text, add)

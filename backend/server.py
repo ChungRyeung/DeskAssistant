@@ -44,7 +44,7 @@ def status():
         "model": {"ready": key and bool(s.get("qwen_base_url")), "key": key,
                   "base_url": s.get("qwen_base_url"), "model": s.get("qwen_model"),
                   "mode": s.get("qwen_response_mode")},
-        "masking": {**masker.komask_status(), "stats": masker.stats()},
+        "masking": {**masker.engine_status(), "stats": masker.stats()},
         "holds": len(masker.holds()),
         "post_cut_mode": s.get("post_cut_mode"),
         "data_dir": str(config.DATA_DIR),
