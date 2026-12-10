@@ -14,18 +14,11 @@ const R = {
 };
 const el = (id) => document.getElementById(id);
 
-const ACTIONS = [
-  { id: 'check', icon: 'shield', label: '규칙 충돌 검사', desc: '고른 글을 최신 기준과 대조해요' },
-  { id: 'related', icon: 'fileSearch', label: '관련 문서 찾기', desc: 'AutoRAG로 관련 문서를 찾아요' },
-  { id: 'rule', icon: 'pencil', label: '한 줄 규칙 저장', desc: '고른 글을 규칙으로 남겨요' },
-  { id: 'pseudo_copy', icon: 'copy', label: '가명으로 복사', desc: '개인정보를 가명으로 바꿔 복사해요' },
-  { id: 'hold', icon: 'eyeOff', label: '보류함', desc: '애매한 개인정보를 정해요' },
-  { id: 'share', icon: 'share', label: 'AI 공유', desc: '가명 요약을 복사해요' },
-  { id: 'history', icon: 'history', label: '바뀐 이력', desc: '문서함에서 이력을 봐요' },
-  { id: 'ask', icon: 'folderSearch', label: '내 문서에 묻기', desc: 'AutoRAG로 찾고 Qwen이 답해요' },
-];
-// 12시부터 시계 방향
-const ANGLES = ACTIONS.map((_, i) => -Math.PI / 2 + (i * Math.PI * 2) / ACTIONS.length);
+// 버블 8칸은 설정(ring.bubbles·이름·아이콘)을 따른다. 12시부터 시계 방향
+const ANGLES = RING_DEFAULT.map((_, i) => -Math.PI / 2 + (i * Math.PI * 2) / 8);
+const ringCfg = () => (R.settings || {}).ring || {};
+const slots = () => ringSlots(ringCfg());
+const SCALE = { 작게: 0.85, 보통: 1, 크게: 1.15 };
 
 function close() {
   if (window.desk) window.desk.closeRing();
@@ -35,36 +28,45 @@ function close() {
 function placeRing() {
   const W = window.innerWidth;
   const H = window.innerHeight;
-  const cx = Math.min(Math.max(R.x, 170), W - 170);
-  const cy = Math.min(Math.max(R.y, 170), H - 230);
+  const s = SCALE[ringCfg().size] || 1;
+  const centre = ringCfg().position === 'center';
+  const x = centre ? W / 2 : R.x;
+  const y = centre ? H / 2 : R.y;
+  const cx = Math.min(Math.max(x, 170 * s), W - 170 * s);
+  const cy = Math.min(Math.max(y, 170 * s), H - 230 * s);
   const ring = el('ring');
   ring.style.left = `${cx}px`;
   ring.style.top = `${cy}px`;
+  ring.style.setProperty('--s', s);
   const tip = el('tip');
   tip.style.left = `${cx}px`;
-  tip.style.top = `${cy + 165}px`;
+  tip.style.top = `${cy + 165 * s}px`;
+  // 배경 진하기 (0~100, 기본 40)
+  const dim = Number.isFinite(+ringCfg().dim) ? +ringCfg().dim : 40;
+  el('backdrop').style.setProperty('--dim', (dim / 100) * 0.4);
   return { cx, cy };
 }
 
 function drawRing() {
   const holds = (R.status || {}).holds || 0;
+  const list = slots();
   // 버블 이름은 링 아래 안내줄이 보여 준다. '항상 보이기'일 때만 링 바깥쪽에 이름을 둔다
-  const always = (R.settings?.ring || {}).labels === 'always';
+  const always = ringCfg().labels === 'always';
   const ring = el('ring');
   ring.className = '';
   ring.innerHTML = `
-    ${ACTIONS.map((a, i) => {
+    ${list.map((a, i) => {
       const x = 150 + Math.cos(ANGLES[i]) * 112;
       const y = 150 + Math.sin(ANGLES[i]) * 112;
-      return `<button class="bubble ${i === R.sel ? 'on' : ''}" data-i="${i}" style="left:${x}px;top:${y}px" title="${a.label}">
-        ${icon(a.icon)}${a.id === 'hold' && holds ? `<span class="badge">${holds}</span>` : ''}</button>`;
+      return `<button class="bubble ${i === R.sel ? 'on' : ''} ${a.fn ? '' : 'empty'}" data-i="${i}" style="left:${x}px;top:${y}px" title="${esc(a.label)}">
+        ${icon(a.icon)}${a.fn === 'hold' && holds ? `<span class="badge">${holds}</span>` : ''}</button>`;
     }).join('')}
-    ${always ? ACTIONS.map((a, i) => `<span class="lbl" style="left:${150 + Math.cos(ANGLES[i]) * 182}px;top:${150 + Math.sin(ANGLES[i]) * 182}px">${a.label}</span>`).join('') : ''}
+    ${always ? list.map((a, i) => `<span class="lbl" style="left:${150 + Math.cos(ANGLES[i]) * 182}px;top:${150 + Math.sin(ANGLES[i]) * 182}px">${esc(a.label)}</span>`).join('') : ''}
     <div class="hub"><button id="hubBtn">${icon('ring')}Esc</button></div>
     <button class="gear" id="gear" title="링 설정 (0)">${icon('sliders')}</button>`;
   ring.querySelectorAll('.bubble').forEach((b) => {
     b.addEventListener('mouseenter', () => { R.sel = +b.dataset.i; drawTip(); markSel(); });
-    b.addEventListener('click', () => run(ACTIONS[+b.dataset.i].id));
+    b.addEventListener('click', () => run(slots()[+b.dataset.i].fn));
   });
   el('hubBtn').addEventListener('click', close);
   el('gear').addEventListener('click', () => window.desk && window.desk.showMain({ route: 'ring' }));
@@ -76,8 +78,8 @@ function markSel() {
 }
 
 function drawTip() {
-  const a = ACTIONS[R.sel];
-  el('tip').innerHTML = `<span class="num">${R.sel + 1}</span><b>${a.label}</b><small>${a.desc}</small>`;
+  const a = slots()[R.sel];
+  el('tip').innerHTML = `<span class="num">${R.sel + 1}</span><b>${esc(a.label)}</b><small>${esc(a.desc)}</small>`;
 }
 
 // 아래 상태줄: 고른 글 글자 수 · 가릴 개인정보 건수. AutoRAG 가 준비 중이거나 꺼졌을 때만 그 사실을 붙인다
@@ -129,11 +131,17 @@ function panelAt(html) {
   p.classList.remove('hidden');
   const { cx, cy } = placeRing();
   const W = window.innerWidth;
-  const left = cx + 170 + 440 < W - 10 ? cx + 170 : Math.max(10, cx - 170 - 440);
-  p.style.left = `${left}px`;
-  // 아래 상태줄(약 80px)을 가리지 않게
   const h = p.offsetHeight;
-  p.style.top = `${Math.max(20, Math.min(cy - 200, window.innerHeight - 84 - h))}px`;
+  if (ringCfg().result_near_cursor === false) {
+    // 커서 옆이 아니면 화면 오른쪽 위에 고정
+    p.style.left = `${W - 440 - 24}px`;
+    p.style.top = '24px';
+  } else {
+    const left = cx + 170 + 440 < W - 10 ? cx + 170 : Math.max(10, cx - 170 - 440);
+    p.style.left = `${left}px`;
+    // 아래 상태줄(약 80px)을 가리지 않게
+    p.style.top = `${Math.max(20, Math.min(cy - 200, window.innerHeight - 84 - h))}px`;
+  }
   p.querySelector('.x')?.addEventListener('click', close);
   return p;
 }
@@ -159,10 +167,12 @@ function needText() {
 }
 
 async function run(id) {
-  if (R.busy) return;
+  if (R.busy || !id) return;
   if (id === 'hold') return window.desk && window.desk.showMain({ route: 'holds' });
   if (id === 'history') return window.desk && window.desk.showMain({ route: 'docs' });
+  if (id === 'dashboard') return window.desk && window.desk.showMain({ route: 'check' });
   if (id === 'share') return shareSummary();
+  if (id === 'reindex') return reindex();
   if (!needText()) return;
   if (id === 'check') return check();
   if (id === 'related') return related();
@@ -240,6 +250,16 @@ async function related() {
         ${h.original || h.file ? `<button class="src" data-open="${esc(h.original || h.file)}">원본 열기 ${icon('external', 'sm')}</button>` : ''}</div>`).join('') || '<div class="empty">찾은 문서가 없어요</div>'}`;
     bindResultActions(panelAt(panelShell('관련 문서 찾기', body)));
   } catch (e) { panelAt(panelShell('관련 문서 찾기', `<div class="banner err">${esc(e.message)}</div>`)); }
+  R.busy = false;
+}
+
+async function reindex() {
+  R.busy = true;
+  compactMode();
+  try {
+    await api('/api/reindex', {});
+    panelAt(panelShell('색인 지금 갱신', engRow([engNode('search', 'run', '내 PC 문서를 다시 색인하는 중', { compact: true })], true)));
+  } catch (e) { panelAt(panelShell('색인 지금 갱신', `<div class="banner err">${esc(e.message)}</div>`)); }
   R.busy = false;
 }
 
@@ -341,12 +361,14 @@ document.addEventListener('keydown', (e) => {
   const typing = e.target && /TEXTAREA|INPUT/.test(e.target.tagName);
   if (e.key === 'Escape') { close(); return; }
   if (typing) return;
-  if (/^[1-8]$/.test(e.key)) { run(ACTIONS[+e.key - 1].id); return; }
-  if (e.key === '0') { window.desk && window.desk.showMain({ route: 'ring' }); return; }
+  if (ringCfg().number_keys !== false) {
+    if (/^[1-8]$/.test(e.key)) { run(slots()[+e.key - 1].fn); return; }
+    if (e.key === '0') { window.desk && window.desk.showMain({ route: 'ring' }); return; }
+  }
   if (el('ring').classList.contains('hidden')) return;
-  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { R.sel = (R.sel + 1) % ACTIONS.length; drawTip(); markSel(); }
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { R.sel = (R.sel + ACTIONS.length - 1) % ACTIONS.length; drawTip(); markSel(); }
-  if (e.key === 'Enter') run(ACTIONS[R.sel].id);
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { R.sel = (R.sel + 1) % 8; drawTip(); markSel(); }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { R.sel = (R.sel + 7) % 8; drawTip(); markSel(); }
+  if (e.key === 'Enter') run(slots()[R.sel].fn);
 });
 el('backdrop').addEventListener('click', close);
 

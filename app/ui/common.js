@@ -55,6 +55,35 @@ function ago(ts) {
   return `${Math.floor(s / 86400)}일 전`;
 }
 
+/* ───── 액션 링 버블 ─────
+   링과 링 설정 화면이 같이 쓰는 기능 목록. 설정 ring.bubbles 에 기능 id 8개를 12시부터 시계 방향으로 둔다 */
+const RING_FUNCS = {
+  check: { icon: 'shield', label: '규칙 충돌 검사', desc: '고른 글을 최신 기준과 대조해요', group: 'DeskAssistant' },
+  related: { icon: 'fileSearch', label: '연관 문서 찾기', desc: 'AutoRAG로 관련 문서를 찾아요', group: 'DeskAssistant' },
+  rule: { icon: 'pencil', label: '한 줄 규칙으로 저장', desc: '고른 글을 규칙으로 남겨요', group: 'DeskAssistant' },
+  share: { icon: 'copy', label: 'AI용 요약 복사', desc: '최신 기준을 가명 요약으로 복사해요', group: 'DeskAssistant' },
+  pseudo_copy: { icon: 'eyeOff', label: '가명으로 복사', desc: '개인정보를 가명으로 바꿔 복사해요', group: 'DeskAssistant' },
+  hold: { icon: 'inbox', label: '보류함', desc: '애매한 개인정보를 정해요', group: 'DeskAssistant' },
+  history: { icon: 'history', label: '변경 이력', desc: '문서함에서 바뀐 이력을 봐요', group: 'DeskAssistant' },
+  dashboard: { icon: 'monitor', label: '대시보드 열기', desc: '메인 창을 열어요', group: 'DeskAssistant' },
+  ask: { icon: 'folderSearch', label: '파일 관리자에 묻기', desc: 'AutoRAG로 찾고 Qwen이 답해요', group: '파일 관리자 · AutoRAG' },
+  reindex: { icon: 'refresh', label: '색인 지금 갱신', desc: 'AutoRAG 색인을 다시 만들어요', group: '파일 관리자 · AutoRAG' },
+};
+const RING_DEFAULT = ['check', 'related', 'rule', 'share', 'pseudo_copy', 'hold', 'history', 'ask'];
+const RING_POS = ['위', '오른쪽 위', '오른쪽', '오른쪽 아래', '아래', '왼쪽 아래', '왼쪽', '왼쪽 위'];
+
+// 설정 → 버블 8칸 { fn, label, icon } (비운 칸은 fn 이 '')
+function ringSlots(ring) {
+  const r = ring || {};
+  const fns = Array.isArray(r.bubbles) && r.bubbles.length === 8 ? r.bubbles : RING_DEFAULT;
+  return fns.map((fn, i) => {
+    const f = RING_FUNCS[fn];
+    return f
+      ? { fn, label: (r.bubble_names || [])[i] || f.label, icon: (r.bubble_icons || [])[i] || f.icon, desc: f.desc }
+      : { fn: '', label: '비어 있음', icon: 'plus', desc: '설정에서 기능을 넣어요' };
+  });
+}
+
 // 마스킹 엔진 표시 이름 (서버 표기와 상관없이 같은 말로)
 const ENGINE_KO = { model: '마스킹 모델', KoMask: 'KoMask', rules: '규칙만' };
 

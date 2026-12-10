@@ -214,6 +214,7 @@ async function registerShortcuts() {
     [ring.hotkey || 'Control+Alt+K', () => openRing()],
     [ring.hotkey_check, () => openRing('check')],
     [ring.hotkey_ask, () => openRing('ask')],
+    [ring.hotkey_dashboard, () => showMain({ route: 'check' })],
   ];
   const failed = [];
   for (const [acc, fn] of pairs) {

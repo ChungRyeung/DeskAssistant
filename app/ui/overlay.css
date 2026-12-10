@@ -1,10 +1,12 @@
 /* 액션 링 (투명 전체 화면 창) */
 html, body { background: transparent; overflow: hidden; height: 100%; user-select: none; }
-#backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, .16); }
+#backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, var(--dim, .16)); }
 body.compact #backdrop { background: transparent; }
 
-#ring { position: fixed; width: 300px; height: 300px; margin: -150px 0 0 -150px; border-radius: 50%; background: #1C1D21; box-shadow: 0 18px 50px rgba(0,0,0,.35); animation: pop .14s ease-out; }
-@keyframes pop { from { transform: scale(.85); opacity: 0; } }
+/* 크기는 설정(작게·보통·크게)을 --s 로 받는다 */
+#ring { position: fixed; width: 300px; height: 300px; margin: -150px 0 0 -150px; border-radius: 50%; background: #1C1D21; box-shadow: 0 18px 50px rgba(0,0,0,.35); transform: scale(var(--s, 1)); animation: pop .14s ease-out; }
+@keyframes pop { from { transform: scale(calc(var(--s, 1) * .85)); opacity: 0; } }
+.bubble.empty { border-style: dashed; color: #6B7280; background: transparent; }
 #ring .hub { position: absolute; left: 50%; top: 50%; width: 150px; height: 150px; margin: -75px 0 0 -75px; border-radius: 50%; background: #393C45; display: grid; place-items: center; }
 #ring .hub button { width: 70px; height: 70px; border-radius: 50%; border: 0; background: #F8FAFC; color: #374151; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 12px; font-weight: 700; }
 #ring .hub button svg { color: var(--blue); }

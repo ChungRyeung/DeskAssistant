@@ -35,11 +35,13 @@ function renderNav() {
     <div class="brand">${icon('ring', 'lg')}DeskAssistant</div>
     ${NAV.map(([id, ic, label, extra]) => `<a class="item-link ${active === id ? 'on' : ''}" href="#${id}">${icon(ic)}${label}${
       extra === 'holds' ? (st.holds ? `<span class="badge">${st.holds}</span>` : '') : (extra || '')}</a>`).join('')}
-    <h5>폴더</h5>
+    ${active === 'ring'
+      ? `<h5>이 화면</h5>${[['sec-layout', '배치'], ['sec-keys', '단축키'], ['sec-look', '보이는 방식'], ['sec-act', '동작']].map(([id, l]) => `<a class="folder" href="#ring" data-jump="${id}"><span>${l}</span></a>`).join('')}`
+      : `<h5>폴더</h5>
     <a class="folder" href="#docs"><span>최신 문서</span><span>${c.latest ?? '–'}</span></a>
     <a class="folder" href="#docs"><span>이력</span><span>${c.history ?? '–'}</span></a>
     <a class="folder" href="#docs"><span>AI 대화 기록</span><span>${c.chats ?? '–'}</span></a>
-    <a class="folder" href="#docs"><span>한 줄 규칙</span><span>${c.rules ?? '–'}</span></a>
+    <a class="folder" href="#docs"><span>한 줄 규칙</span><span>${c.rules ?? '–'}</span></a>`}
     <div class="guard">
       <div class="sub">어디서든 글을 고르고</div>
       <div class="keys"><span class="kbd">Ctrl</span><span class="kbd">Alt</span><span class="kbd">K</span></div>
@@ -677,54 +679,187 @@ async function renderShare() {
   } catch (e) { $('#mcpCard').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
-/* ───────── 액션 링 설정 ───────── */
+/* ───────── 액션 링 설정 (배치 · 단축키 · 보이는 방식 · 동작) ─────────
+   바꾸면 바로 저장한다. 링은 다음에 열 때 이 설정을 따른다 */
+const RS = { sel: 7, q: '', cfg: null, failed: [] };
+const HOTKEYS = [
+  ['hotkey', '액션 링 열기'],
+  ['hotkey_check', '선택한 글 바로 충돌 검사'],
+  ['hotkey_ask', '파일 관리자에 묻기'],
+  ['hotkey_dashboard', '대시보드 열기'],
+];
+const RING_DEFAULTS = {
+  bubbles: RING_DEFAULT, bubble_names: [], bubble_icons: [],
+  hotkey: 'Control+Alt+K', hotkey_check: 'Control+Alt+J', hotkey_ask: 'Control+Alt+Space', hotkey_dashboard: '',
+  size: '보통', position: 'cursor', labels: 'hover', dim: 40,
+  number_keys: true, close_on_blur: true, show_pii_count: true, result_near_cursor: true,
+};
+
 async function renderRingSettings() {
-  let s = {};
-  try { s = await api('/api/settings'); } catch (e) { toast(e.message); }
-  const r = s.ring || {};
-  view().innerHTML = `
-    <div class="page-head"><div><h1>액션 링</h1><p>어느 창에서든 글을 고르고 단축키를 누르면 커서 옆에 링이 떠요</p></div>
-      <button class="btn" id="tryRing">${icon('ring', 'sm')}링 띄워 보기</button></div>
-    <div class="form-grid">
-      <div class="card card-pad">
-        <label class="field"><span>링 띄우기</span><input class="input mono" id="hk" value="${esc(r.hotkey || 'Control+Alt+K')}"></label>
-        <label class="field"><span>고른 글 바로 검사</span><input class="input mono" id="hkCheck" value="${esc(r.hotkey_check || '')}"></label>
-        <label class="field"><span>고른 글로 묻기</span><input class="input mono" id="hkAsk" value="${esc(r.hotkey_ask || '')}"><small>Electron 단축키 표기 (예: Control+Alt+K)</small></label>
-        <label class="field"><span>버블 이름</span><select class="input" id="labels"><option value="hover" ${r.labels !== 'always' ? 'selected' : ''}>올렸을 때만</option><option value="always" ${r.labels === 'always' ? 'selected' : ''}>항상 보이기</option></select></label>
-        <label class="row" style="margin-bottom:8px"><input type="checkbox" id="blur" ${r.close_on_blur !== false ? 'checked' : ''}> 다른 곳을 누르면 링 닫기</label>
-        <label class="row" style="margin-bottom:16px"><input type="checkbox" id="pii" ${r.show_pii_count !== false ? 'checked' : ''}> 링 아래에 가릴 개인정보 건수 보이기</label>
-        <button class="btn primary" id="saveRing">저장</button>
-      </div>
-      <div class="card card-pad">
-        <b>버블 8개</b>
-        <table class="tbl" style="margin-top:8px">${RING_ACTIONS.map((a, i) => `<tr><td class="mono">${i + 1}</td><td>${icon(a.icon, 'sm')} ${a.label}</td><td class="sub">${a.desc}</td></tr>`).join('')}</table>
-      </div>
-    </div>`;
-  $('#tryRing').addEventListener('click', () => (window.desk ? window.desk.showRing() : toast('앱에서만 띄울 수 있어요')));
-  $('#saveRing').addEventListener('click', async () => {
-    const ring = {
-      hotkey: $('#hk').value.trim(), hotkey_check: $('#hkCheck').value.trim(), hotkey_ask: $('#hkAsk').value.trim(),
-      labels: $('#labels').value, close_on_blur: $('#blur').checked, show_pii_count: $('#pii').checked,
-    };
-    try {
-      await api('/api/settings', { ring });
-      const failed = window.desk ? await window.desk.reloadShortcuts() : [];
-      toast(failed && failed.length ? `${failed.join(', ')}는 다른 프로그램이 쓰고 있어요` : '저장했어요');
-    } catch (e) { toast(e.message); }
-  });
+  let ring = {};
+  try { ring = (await api('/api/settings')).ring || {}; } catch (e) { toast(e.message); }
+  RS.cfg = { ...RING_DEFAULTS, ...ring };
+  drawRingSettings();
 }
 
-// 링 버블 (overlay.js 와 같은 순서)
-const RING_ACTIONS = [
-  { id: 'check', icon: 'shield', label: '규칙 충돌 검사', desc: '고른 글을 최신 기준과 대조해요' },
-  { id: 'related', icon: 'fileSearch', label: '관련 문서 찾기', desc: 'AutoRAG로 관련 문서를 찾아요' },
-  { id: 'rule', icon: 'pencil', label: '한 줄 규칙 저장', desc: '고른 글을 규칙으로 남겨요' },
-  { id: 'pseudo_copy', icon: 'copy', label: '가명으로 복사', desc: '개인정보를 가명으로 바꿔 복사해요' },
-  { id: 'hold', icon: 'eyeOff', label: '보류함', desc: '애매한 개인정보를 정해요' },
-  { id: 'share', icon: 'share', label: 'AI 공유', desc: '가명 요약을 복사해요' },
-  { id: 'history', icon: 'history', label: '바뀐 이력', desc: '문서함에서 이력을 봐요' },
-  { id: 'ask', icon: 'folderSearch', label: '내 문서에 묻기', desc: 'AutoRAG로 찾고 Qwen이 답해요' },
-];
+async function saveRing(patch, { shortcuts = false } = {}) {
+  Object.assign(RS.cfg, patch);
+  drawRingSettings();
+  try {
+    await api('/api/settings', { ring: patch });
+    if (shortcuts && window.desk) { RS.failed = (await window.desk.reloadShortcuts()) || []; drawRingSettings(); }
+  } catch (e) { toast(e.message); }
+}
+
+function keysHtml(acc) {
+  if (!acc) return '<span class="small sub">지정 안 함</span>';
+  return acc.replace('Control', 'Ctrl').split('+').map((k) => `<span class="kbd">${esc(k)}</span>`).join('<span class="plus">+</span>');
+}
+
+function drawRingSettings() {
+  const r = RS.cfg;
+  const list = ringSlots(r);
+  const sel = RS.sel;
+  const cur = list[sel];
+  const used = new Set(list.map((s) => s.fn).filter(Boolean));
+  const holds = (S.status || {}).holds || 0;
+  const ang = (i) => -Math.PI / 2 + (i * Math.PI) / 4;
+  const preview = `<div class="rp-ring">${list.map((s, i) => `<button class="rp-b ${i === sel ? 'on' : ''} ${s.fn ? '' : 'empty'}" data-sel="${i}" title="${esc(s.label)}"
+      style="left:${150 + Math.cos(ang(i)) * 112}px;top:${150 + Math.sin(ang(i)) * 112}px">${icon(s.icon)}${s.fn === 'hold' && holds ? `<span class="badge">${holds}</span>` : ''}</button>`).join('')}
+    <div class="rp-hub"><span>${icon('ring', 'sm')}Esc</span></div><span class="rp-gear">${icon('sliders', 'sm')}</span></div>`;
+  const rows = list.map((s, i) => `<button class="rs-row ${i === sel ? 'on' : ''}" data-sel="${i}"><span class="kbd-n">${i + 1}</span><b>${esc(s.label)}</b><small>${RING_POS[i]}</small></button>`).join('')
+    + '<div class="rs-row fixed"><span class="kbd-n">0</span><b>액션 링 설정</b><small>모서리 · 고정</small></div>'
+    + '<div class="rs-row fixed"><span class="kbd-n">Esc</span><b>닫기</b><small>가운데 · 고정</small></div>';
+  const iconOpts = [...new Set([RING_FUNCS[cur.fn]?.icon || 'plus', 'file', 'shield', 'star'])];
+  const groups = {};
+  Object.entries(RING_FUNCS).forEach(([id, f]) => { if (!RS.q || f.label.includes(RS.q)) (groups[f.group] = groups[f.group] || []).push([id, f]); });
+  const seg = (key, opts) => `<div class="seg" data-seg="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(r[key]) === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const check = (key, label) => `<label class="rs-check"><span>${label}</span><input type="checkbox" data-chk="${key}" ${r[key] !== false ? 'checked' : ''}></label>`;
+  view().innerHTML = `
+    <div class="page-head"><div><h1>액션 링 설정</h1><p>자주 쓰는 기능을 커서 둘레에 놓아요. 버블을 고른 뒤 오른쪽 목록에서 기능을 누르거나 끌어다 놓으면 바로 바뀌고, 언제든 기본값으로 되돌릴 수 있어요</p></div>
+      <div class="row"><button class="btn primary" id="tryRing">링 띄워 보기</button><button class="btn" id="resetRing">기본값으로 되돌리기</button></div></div>
+    <div class="rs-grid">
+      <div class="stack">
+        <section class="card card-pad" id="sec-layout">
+          <div class="rs-head"><h3>배치 · 모든 앱</h3><small>버블 8개 + 닫기 + 설정</small></div>
+          <div class="rs-layout">
+            <div class="rp">${preview}<div class="rp-hint">버블을 고르고 오른쪽 기능을 누르거나, 끌어다 놓으세요</div></div>
+            <div class="rs-rows">${rows}</div>
+          </div>
+          <div class="rs-sel">
+            <div class="rs-head"><b>선택한 버블 · ${RING_POS[sel]}</b><span class="kbd">${sel + 1}</span></div>
+            <div class="rs-two">
+              <label class="field"><span>버블 이름</span><input class="input" id="bName" value="${esc(cur.fn ? cur.label : '')}" ${cur.fn ? '' : 'disabled'}></label>
+              <label class="field"><span>실행할 기능</span><select class="input" id="bFn"><option value="">비어 있음</option>${Object.entries(RING_FUNCS).map(([id, f]) => `<option value="${id}" ${id === cur.fn ? 'selected' : ''}>${f.label}</option>`).join('')}</select></label>
+            </div>
+            <div class="row"><span class="small sub">아이콘</span>${iconOpts.map((ic) => `<button class="rs-ic ${ic === cur.icon ? 'on' : ''}" data-ic="${ic}" ${cur.fn ? '' : 'disabled'}>${icon(ic)}</button>`).join('')}
+              <span class="grow"></span><button class="btn" id="bClear" ${cur.fn ? '' : 'disabled'}>비우기</button></div>
+          </div>
+        </section>
+        <section class="card card-pad" id="sec-keys">
+          <div class="rs-head"><h3>단축키</h3><small>Ctrl · Alt · Shift 중 하나 이상 + 다른 키 하나</small></div>
+          ${HOTKEYS.map(([k, label], i) => {
+            const bad = r[k] && RS.failed.includes(r[k]);
+            return `<div class="rs-key ${i === 0 ? 'main' : ''} ${bad ? 'bad' : ''}"><div class="row"><b class="grow">${label}</b><span class="keys" id="hk-${k}">${keysHtml(r[k])}</span><button class="btn" data-hk="${k}">${r[k] ? '바꾸기' : '지정하기'}</button></div>
+              ${bad ? '<div class="small">다른 프로그램이 이 단축키를 쓰고 있어 등록하지 못했어요. 다른 조합으로 바꿔 주세요</div>' : ''}</div>`;
+          }).join('')}
+          <div class="rs-note">마우스 버튼으로 열고 싶다면: 마우스 설정 앱에서 원하는 버튼에 ‘키 입력 Ctrl + Alt + K’를 지정하세요</div>
+        </section>
+      </div>
+      <div class="stack">
+        <section class="card card-pad" id="sec-funcs">
+          <div class="rs-head"><h3>기능 목록</h3><small>누르면 고른 버블에 넣기 · 끌어 놓기도 돼요</small></div>
+          <input class="input" id="fnQ" placeholder="기능 찾기" value="${esc(RS.q)}">
+          ${Object.entries(groups).map(([g, fs]) => `<div class="rs-group">${esc(g)}</div><div class="rs-fns">${fs.map(([id, f]) => `<button class="rs-fn ${used.has(id) ? 'used' : ''}" data-fn="${id}" draggable="true">${icon(used.has(id) ? 'check' : f.icon, 'sm')}${f.label}</button>`).join('')}</div>`).join('') || '<div class="empty">맞는 기능이 없어요</div>'}
+        </section>
+        <section class="card card-pad" id="sec-look">
+          <div class="rs-head"><h3>보이는 방식</h3></div>
+          <div class="rs-opt"><span>크기</span>${seg('size', [['작게', '작게'], ['보통', '보통'], ['크게', '크게']])}</div>
+          <div class="rs-opt"><span>나타나는 곳</span>${seg('position', [['cursor', '커서 위치'], ['center', '화면 가운데']])}</div>
+          <div class="rs-opt"><span>버블 이름</span>${seg('labels', [['hover', '올렸을 때'], ['always', '항상']])}</div>
+          <div class="rs-opt"><span>배경 진하기</span><input type="range" min="0" max="100" step="5" id="dim" value="${Number.isFinite(+r.dim) ? +r.dim : 40}"></div>
+        </section>
+        <section class="card card-pad" id="sec-act">
+          <div class="rs-head"><h3>동작</h3></div>
+          ${check('number_keys', '숫자 키 1~8로 바로 실행 · 0은 설정')}
+          ${check('close_on_blur', '바깥을 누르면 닫기')}
+          ${check('show_pii_count', '보내기 전에 가릴 개인정보 건수 보여주기')}
+          ${check('result_near_cursor', '실행 뒤 결과 카드를 커서 옆에 띄우기')}
+        </section>
+      </div>
+    </div>`;
+  bindRingSettings();
+}
+
+function bindRingSettings() {
+  const r = RS.cfg;
+  const fns = () => [...(Array.isArray(r.bubbles) && r.bubbles.length === 8 ? r.bubbles : RING_DEFAULT)];
+  const arr = (k) => { const a = [...(r[k] || [])]; while (a.length < 8) a.push(''); return a; };
+  // 칸에 기능을 넣으면 그 칸의 이름·아이콘은 기능 기본값으로 돌린다
+  const put = (i, fn) => {
+    const b = fns(); b[i] = fn;
+    const n = arr('bubble_names'); n[i] = '';
+    const ic = arr('bubble_icons'); ic[i] = '';
+    saveRing({ bubbles: b, bubble_names: n, bubble_icons: ic });
+  };
+  document.querySelectorAll('[data-sel]').forEach((b) => {
+    b.addEventListener('click', () => { RS.sel = +b.dataset.sel; drawRingSettings(); });
+    b.addEventListener('dragover', (e) => e.preventDefault());
+    b.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const fn = e.dataTransfer.getData('text/plain');
+      if (RING_FUNCS[fn]) { RS.sel = +b.dataset.sel; put(RS.sel, fn); }
+    });
+  });
+  document.querySelectorAll('[data-fn]').forEach((b) => {
+    b.addEventListener('click', () => put(RS.sel, b.dataset.fn));
+    b.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', b.dataset.fn));
+  });
+  $('#bFn').addEventListener('change', (e) => put(RS.sel, e.target.value));
+  $('#bName').addEventListener('change', (e) => {
+    const n = arr('bubble_names');
+    const v = e.target.value.trim();
+    n[RS.sel] = v === RING_FUNCS[fns()[RS.sel]]?.label ? '' : v;
+    saveRing({ bubble_names: n });
+  });
+  document.querySelectorAll('[data-ic]').forEach((b) => b.addEventListener('click', () => {
+    const ic = arr('bubble_icons');
+    ic[RS.sel] = b.dataset.ic === RING_FUNCS[fns()[RS.sel]]?.icon ? '' : b.dataset.ic;
+    saveRing({ bubble_icons: ic });
+  }));
+  $('#bClear').addEventListener('click', () => put(RS.sel, ''));
+  $('#fnQ').addEventListener('input', (e) => {
+    RS.q = e.target.value.trim();
+    drawRingSettings();
+    const q = $('#fnQ');
+    q.focus();
+    q.setSelectionRange(q.value.length, q.value.length);
+  });
+  document.querySelectorAll('[data-seg]').forEach((g) => g.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => saveRing({ [g.dataset.seg]: b.dataset.v }))));
+  $('#dim').addEventListener('change', (e) => saveRing({ dim: +e.target.value }));
+  document.querySelectorAll('[data-chk]').forEach((c) => c.addEventListener('change', () => saveRing({ [c.dataset.chk]: c.checked })));
+  document.querySelectorAll('[data-hk]').forEach((b) => b.addEventListener('click', () => captureHotkey(b.dataset.hk)));
+  $('#tryRing').addEventListener('click', () => (window.desk ? window.desk.showRing() : toast('앱에서만 띄울 수 있어요')));
+  $('#resetRing').addEventListener('click', () => { RS.sel = 7; saveRing({ ...RING_DEFAULTS }, { shortcuts: true }); toast('기본값으로 되돌렸어요'); });
+}
+
+// 바꾸기: 다음에 누른 조합을 단축키로 저장한다
+function captureHotkey(key) {
+  const box = $(`#hk-${key}`);
+  box.innerHTML = '<span class="small" style="color:var(--blue)">새 단축키를 누르세요 · Esc 취소</span>';
+  const done = () => window.removeEventListener('keydown', onKey, true);
+  function onKey(e) {
+    e.preventDefault();
+    if (e.key === 'Escape') { done(); drawRingSettings(); return; }
+    if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
+    const mods = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean);
+    if (!mods.length) { box.innerHTML = '<span class="small warn-text">Ctrl · Alt · Shift 중 하나 이상과 함께 눌러 주세요</span>'; return; }
+    const k = e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+    done();
+    saveRing({ [key]: [...mods, k].join('+') }, { shortcuts: true });
+  }
+  window.addEventListener('keydown', onKey, true);
+}
 
 /* ───────── 설정 ───────── */
 async function renderSettings() {
@@ -815,6 +950,13 @@ function route() {
   await deskBoot();
   await refreshStatus();
   window.addEventListener('hashchange', route);
+  // 왼쪽 메뉴 '이 화면' 항목: 해당 칸으로 스크롤
+  $('#nav').addEventListener('click', (e) => {
+    const j = e.target.closest('[data-jump]');
+    if (!j) return;
+    e.preventDefault();
+    document.getElementById(j.dataset.jump)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   if (window.desk) {
     window.desk.onOpen((p) => {
       if (p.job) location.hash = `#job/${p.job}`;
