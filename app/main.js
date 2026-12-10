@@ -313,7 +313,9 @@ app.whenReady().then(async () => {
 async function screenshots(dir) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   fs.mkdirSync(dir, { recursive: true });
-  state.main.show();
+  // 사용자 화면을 가리지 않도록 화면 밖에 띄운다
+  state.main.setBounds({ x: -6000, y: 0, width: 1360, height: 880 });
+  state.main.showInactive();
   await wait(2500);
   const routes = (process.env.DESK_SHOT_ROUTES || 'check').split(',').filter(Boolean);
   for (const r of routes) {

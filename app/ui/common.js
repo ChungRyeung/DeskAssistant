@@ -1,0 +1,337 @@
+// 메인 창과 액션 링이 같이 쓰는 것: API 호출, 판정 종류, 결과 카드, 진행 문구
+const DESK = { token: null };
+
+async function deskBoot() {
+  if (window.desk) {
+    DESK.token = (await window.desk.config()).token;
+  } else {
+    // 브라우저로 열 때(서버만 띄운 경우): 주소의 ?token= 을 쓴다
+    DESK.token = new URLSearchParams(location.search).get('token') || sessionStorage.getItem('deskToken');
+    if (DESK.token) sessionStorage.setItem('deskToken', DESK.token);
+  }
+}
+
+async function api(path, body) {
+  const r = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Desk-Token': DESK.token || '' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let data = null;
+  try { data = await r.json(); } catch (_) { /* 본문 없음 */ }
+  if (!r.ok) throw new Error((data && data.error) || `요청 실패 (${r.status})`);
+  return data;
+}
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function toast(msg, ms = 2400) {
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), ms);
+}
+
+// 1초 미만은 시간을 쓰지 않는다
+function secs(ms) {
+  if (!ms || ms < 1000) return '';
+  return `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}초`;
+}
+
+function shortDate(d) {
+  if (!d) return '';
+  const m = String(d).match(/(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${+m[2]}월 ${+m[3]}일` : String(d);
+}
+
+function ago(ts) {
+  if (!ts) return '';
+  const s = Date.now() / 1000 - ts;
+  if (s < 60) return '방금';
+  if (s < 3600) return `${Math.floor(s / 60)}분 전`;
+  if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
+  return `${Math.floor(s / 86400)}일 전`;
+}
+
+// 마스킹 엔진 표시 이름 (서버 표기와 상관없이 같은 말로)
+const ENGINE_KO = { model: '마스킹 모델', KoMask: 'KoMask', rules: '규칙만' };
+
+/* ───── 판정 종류 ───── */
+const KIND = {
+  BLOCKED: { ko: '보내지 않음', head: '밖으로 보내지 않았어요', cls: 'blocked' },
+  CONFLICT: { ko: '충돌', head: '최신 기준과 달라요', cls: 'conflict' },
+  OUTDATED_REF: { ko: '구버전', head: '예전 기준을 따르고 있어요', cls: 'outdated' },
+  RETRIEVAL_ONLY: { ko: '근거만', head: '근거만 찾았어요 (판정 모델 미연결)', cls: 'noev' },
+  NO_EVIDENCE: { ko: '근거 없음', head: '기록에 없어요', cls: 'noev' },
+  NORMAL: { ko: '정상', head: '최신 기준과 같아요', cls: 'normal' },
+};
+const SEVERITY = ['BLOCKED', 'CONFLICT', 'OUTDATED_REF', 'RETRIEVAL_ONLY', 'NO_EVIDENCE', 'NORMAL'];
+// 개인정보 종류 (가명 접두어와 같은 말)
+const PII = { PERSON: '이름', ORG: '회사', PHONE: '전화', EMAIL: '이메일', ACCOUNT: '계좌', CARD: '카드', RRN: '주민번호', APIKEY: 'API 키', ADDRESS: '주소', PATH: '경로', HOLD: '보류', ID: '번호' };
+
+/* ───── 결과 정리 ───── */
+// 카드 순서: 초안 문장 순서 → 같은 문장 안에서는 심각도 순. 번호도 이 순서로 매긴다
+function orderedItems(res) {
+  const masked = res.masked_draft || '';
+  const items = (res.items || []).map((it, i) => {
+    const pos = masked.indexOf(it.claim_masked || '');
+    return { ...it, _pos: pos < 0 ? 1e9 + i : pos };
+  });
+  items.sort((a, b) => a._pos - b._pos || SEVERITY.indexOf(a.kind) - SEVERITY.indexOf(b.kind));
+  let prev = null;
+  items.forEach((it, i) => {
+    it._n = i + 1;
+    it._same = prev !== null && prev === it.claim_masked; // 같은 문장의 둘째 카드부터
+    prev = it.claim_masked;
+  });
+  return items;
+}
+
+function stepOf(res, key) { return (res.steps || []).find((s) => s.key === key) || null; }
+
+// 가린 정보: 실명 → 가명 짝 (보류는 따로)
+function maskPairs(res) {
+  const seen = new Set();
+  const out = [];
+  for (const sp of res.spans || []) {
+    const k = `${sp.real}|${sp.token}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(sp);
+  }
+  return out;
+}
+
+// 이 검사에서 AutoRAG·Qwen 이 실제로 무엇을 했는지 (부르지 않았으면 0회로, 로컬로 돌았으면 로컬로)
+function callFacts(res) {
+  const retr = stepOf(res, 'retrieve') || {};
+  const judge = stepOf(res, 'judge') || {};
+  const fin = stepOf(res, 'final') || {};
+  const split = stepOf(res, 'split') || {};
+  const backend = retr.backend || res.backend || 'none';
+  const searches = split.claims || 0;
+  const candidates = (res.items || []).reduce((n, it) => n + (it.candidates || []).length, 0);
+  return {
+    backend,
+    autorag: backend.includes('autorag'),
+    local: backend.includes('local'),
+    searches,
+    candidates,
+    retrMs: retr.ms || 0,
+    model: res.model || (res.model_ready ? judge.engine : null),
+    calls: res.qwen_attempts || judge.attempts || 0,
+    judgeMs: judge.ms || 0,
+    verdict: fin.verdict || (res.status === 'BLOCKED' ? '차단' : '보낸 요청 없음'),
+    checked: fin.checked || 0,
+    blocked: fin.blocked || 0,
+    unverified: fin.unverified || 0,
+    sent: fin.sent || 0,
+    masked: maskPairs(res).filter((p) => !p.hold).length,
+    holds: (res.holds || []).length,
+  };
+}
+
+function searchLabel(f) {
+  if (f.autorag && f.local) return 'AutoRAG + 로컬(일부)';
+  if (f.autorag) return 'AutoRAG';
+  if (f.local) return '로컬 검색 (AutoRAG 실패)';
+  return '검색 안 함';
+}
+
+// 링 결과 카드·메인 결과 위에 쓰는 칩 3개
+function callChips(res) {
+  const f = callFacts(res);
+  const safeTxt = f.unverified ? `보내기 전 검사 미확인 ${f.unverified}` : (f.verdict === '차단' ? '보내기 전에 막음' : '보내기 전 검사 통과');
+  const qwen = f.calls
+    ? `Qwen ${esc(f.model || '')} ${f.calls}회${secs(f.judgeMs) ? ' · ' + secs(f.judgeMs) : ''}`
+    : `Qwen 호출 0회 · ${res.status === 'BLOCKED' ? '보내기 전 검사에서 막음' : (f.model ? '근거가 없어 보내지 않음' : '판정 모델 미연결')}`;
+  return `
+    <span class="chip ${f.unverified ? 'red' : 'safe'}">${icon('lock', 'sm')}가명 처리 ${f.masked}건 · ${safeTxt}</span>
+    <span class="chip ${f.autorag && !f.local ? 'blue' : (f.local ? 'amber' : '')}">${icon('search', 'sm')}${esc(searchLabel(f))} 검색 ${f.candidates}건</span>
+    <span class="chip ${f.calls ? 'qwen' : ''}">${icon('cloud', 'sm')}${qwen}</span>`;
+}
+
+function summaryCounts(res) {
+  const out = {};
+  for (const it of res.items || []) out[it.kind] = (out[it.kind] || 0) + 1;
+  if (res.status === 'BLOCKED' && !(res.items || []).length) out.BLOCKED = 1;
+  return out;
+}
+
+/* ───── 카드 본문 ───── */
+function evidenceChip(ev, n) {
+  const bits = [ev.title || ev.doc_id];
+  if (ev.version) bits.push(String(ev.version).startsWith('v') ? ev.version : `v${ev.version}`);
+  if (ev.para) bits.push(`${ev.para}번째 문단`);
+  const path = ev.original || ev.file || '';
+  return `<button class="src" data-open="${esc(path)}" title="${esc(path)}">[${n}] ${esc(bits.join(' · '))}${path ? ' · 원본 열기 ' + icon('external', 'sm') : ''}</button>`;
+}
+
+function changeOf(it) {
+  return it.change_context || (it.history || [])[0] || null;
+}
+
+function sameText(a, b) {
+  const norm = (s) => String(s || '').replace(/[\s"“”'‘’.()]/g, '');
+  return norm(a) && norm(a) === norm(b);
+}
+
+// 카드 안쪽. compact=true 면 링 결과 카드용(무엇이·언제·왜를 한 줄로)
+function itemBody(it, { compact = false } = {}) {
+  const ch = changeOf(it);
+  const ev = (it.evidence || [])[0];
+  let html = '';
+  if (!compact) {
+    html += it._same
+      ? '<div class="claim sub">위 문장의 다른 쟁점</div>'
+      : `<div class="claim sub">검사한 문장: ${esc(it.claim)}</div>`;
+  } else if (!it._same) {
+    html += `<div class="claim">${esc(it.claim)}</div>`;
+  }
+
+  if (it.kind === 'BLOCKED') {
+    html += `<p class="why">${esc(it.block_reason || '개인정보가 남아 있어 밖으로 보내지 않았어요.')}</p>`;
+    return html;
+  }
+  if (it.kind === 'NO_EVIDENCE') {
+    html += '<p class="why">비슷한 문서는 있었지만 이 문장이 묻는 내용을 다루는 기준은 없었어요. 지어내지 않았어요.</p>';
+    html += `<button class="btn sm" data-rule-from="${esc(it.claim)}">${icon('pencil', 'sm')}한 줄 규칙으로 정해 두기</button>`;
+    return html;
+  }
+  if (it.kind === 'RETRIEVAL_ONLY') {
+    html += '<p class="why">판정 모델이 연결되지 않아 찾은 근거만 보여 드려요.</p>';
+  }
+
+  const firm = it.kind === 'CONFLICT' || it.kind === 'OUTDATED_REF';
+  if (firm && ch && (ch.previous_rule || ch.new_rule)) {
+    html += `<div class="change">${ch.previous_rule ? `<s>${esc(ch.previous_rule)}</s> ${icon('arrow', 'sm')}` : '<span class="chip">새로 생긴 기준</span>'}
+      <b>${esc(ch.new_rule || '')}</b></div>`;
+    const what = `${esc(ch.title || '')} ${esc(ch.previous_version || '')} → ${esc(ch.current_version || '')}`;
+    const when = `${shortDate(ch.effective_date)}${ch.previous_date ? ` <span class="muted">(이전 ${shortDate(ch.previous_date)})</span>` : ''}`;
+    const why = esc(ch.reason || '바뀐 이유가 기록에 없어요');
+    html += compact
+      ? `<div class="www small sub">${shortDate(ch.effective_date)} ${esc(ch.title || '')} ${esc(ch.current_version || '')}에서 변경 · ${why}</div>`
+      : `<div class="www"><div><span>무엇이</span>${what}</div><div><span>언제</span>${when}</div><div><span>왜</span>${why}</div></div>`;
+  }
+  if (it.newer_normal) {
+    html += `<div class="note small">더 새 문서(${esc(it.newer_normal.title)}, ${shortDate(it.newer_normal.date)})에서는 정상으로 봤어요. 원문을 한 번 더 확인해 주세요.</div>`;
+  }
+  if (ev) {
+    const dup = ch && sameText(ev.quoted_span, ch.new_rule);
+    html += `<div class="quote">${dup ? '' : `<div>“${esc(ev.quoted_span)}”</div>`}${evidenceChip(ev, it._n)}</div>`;
+  }
+  if ((it.folded || []).length) {
+    html += `<div class="small muted">옛 기준으로는 정상 ${it.folded.length}건 접음</div>`;
+  }
+  return html;
+}
+
+function itemCard(it, opts = {}) {
+  const k = KIND[it.kind] || KIND.NO_EVIDENCE;
+  const title = opts.compact ? esc((it.evidence || [])[0]?.title || k.head) : k.head;
+  return `<article class="item ${k.cls}${it.kind === 'NO_EVIDENCE' ? ' dashed' : ''}" data-n="${it._n}">
+    <header><span class="tag ${k.cls}">${it._n} · ${k.ko}</span><h4>${title}</h4></header>
+    ${itemBody(it, opts)}
+  </article>`;
+}
+
+/* ───── 엔진 띠: 마스킹 모델(내 PC) → AutoRAG Agent → Qwen API ───── */
+// active: 'mask' | 'search' | 'judge' | null (검사 중이면 그 엔진에 불이 들어온다)
+function engineStrip(status, { active = null, facts = null, compact = false } = {}) {
+  const st = status || {};
+  const m = st.masking || {};
+  const ix = st.index || {};
+  const md = st.model || {};
+  let host = '';
+  try { host = new URL(md.base_url).host.replace(/^.*?(\w+\.aliyuncs\.com)$/, '$1'); } catch (_) { /* 주소 없음 */ }
+  const docs = (st.counts || {}).latest ?? ix.doc_count ?? 0;
+  const ragOn = ix.backend === 'autorag';
+  const node = (key, cls, ic, name, sub, ok) => `
+    <div class="eng ${cls} ${active === key || (active === 'both' && key !== 'mask') ? 'live' : ''} ${ok ? '' : 'off'}">
+      <span class="eng-ic">${icon(ic)}</span>
+      <span class="eng-t"><b>${name}</b><small>${sub}</small></span>
+    </div>`;
+  const maskSub = facts ? `가명 ${facts.masked}건 · 내 PC` : `${esc(ENGINE_KO[m.engine] || m.label || '마스킹 모델')} · 내 PC`;
+  const ragSub = facts
+    ? `${facts.autorag ? '' : '로컬 · '}검색 ${facts.searches}회 · 후보 ${facts.candidates}개`
+    : (ragOn ? `색인 문서 ${docs}개${(ix.message || '').includes('상주') ? ' · 상주 검색' : ''}` : '꺼짐 · 로컬 검색으로');
+  const qwenSub = facts
+    ? `${esc(facts.model || md.model || '')} · 호출 ${facts.calls}회`
+    : (md.ready ? `${esc(md.model || '')}${host ? ' · ' + esc(host) : ''}` : '키 또는 주소 없음');
+  return `<div class="engines ${compact ? 'compact' : ''}">
+    ${node('mask', 'mask', 'shield', '마스킹 모델', maskSub, m.connected !== false)}
+    <span class="eng-arrow">${icon('arrow', 'sm')}</span>
+    ${node('search', 'rag', 'search', 'AutoRAG Agent', ragSub, facts ? facts.autorag : ragOn)}
+    <span class="eng-arrow">${icon('arrow', 'sm')}</span>
+    ${node('judge', 'qwen', 'cloud', 'Qwen API', qwenSub, facts ? facts.calls > 0 : md.ready)}
+  </div>`;
+}
+
+function activeEngine(job) {
+  if (!job) return null;
+  if (job.step === 'mask' || job.step === 'queued') return 'mask';
+  if (job.step === 'judge') return 'both';
+  return null;
+}
+
+/* ───── 진행 문구 ───── */
+function progressText(job, modelName) {
+  const p = job.progress || {};
+  const model = p.model || modelName || '';
+  const search = p.search === 'local' ? '로컬 검색으로' : 'AutoRAG로';
+  switch (job.step) {
+    case 'queued': return '검사를 준비하는 중';
+    case 'mask': return '내 PC에서 개인정보를 가리는 중';
+    case 'judge':
+      return `${search} 근거 찾는 중 · Qwen${model ? `(${model})` : ''} 판정 중${p.total ? ` · 문장 ${p.done || 0}/${p.total}` : ''}`;
+    case 'done': return '정리하는 중';
+    default: return '검사하는 중';
+  }
+}
+
+// 검사: 서버 작업(/api/jobs)으로 돌리고 진행을 알려 준다. 작업 API 가 없으면 /api/check 로 한 번에
+async function runCheck(draft, { origin = 'main', onProgress, modelName, signal } = {}) {
+  let job;
+  try {
+    job = await api('/api/jobs', { kind: 'check', draft, origin });
+  } catch (e) {
+    if (!/없는 주소|404/.test(e.message)) throw e;
+    onProgress && onProgress('내 PC에서 가리고, AutoRAG로 찾고, Qwen으로 판정하는 중');
+    return { result: await api('/api/check', { draft, session_id: `UI-${Date.now()}` }), job: null };
+  }
+  for (;;) {
+    if (signal && signal.cancelled) {
+      await api(`/api/jobs/${job.id}/cancel`, {}).catch(() => {});
+      return { result: null, job, cancelled: true };
+    }
+    const j = await api(`/api/jobs/${job.id}`);
+    if (j.status === 'running') {
+      onProgress && onProgress(progressText(j, modelName), j);
+      await sleep(400);
+      continue;
+    }
+    if (j.status === 'error') throw new Error(j.error || '검사하지 못했어요');
+    if (j.status === 'cancelled') return { result: null, job: j, cancelled: true };
+    api(`/api/jobs/${j.id}/seen`, {}).catch(() => {});
+    return { result: j.result, job: j };
+  }
+}
+
+// 결과 안의 [원본 열기]·[한 줄 규칙] 버튼
+function bindResultActions(root, { onRule } = {}) {
+  root.addEventListener('click', async (e) => {
+    const src = e.target.closest('[data-open]');
+    if (src) {
+      const p = src.getAttribute('data-open');
+      if (!p) return toast('원본 위치가 기록에 없어요');
+      if (!window.desk) return toast(p);
+      const r = await window.desk.openPath(p);
+      if (r && r.error) toast(r.error);
+      return;
+    }
+    const rule = e.target.closest('[data-rule-from]');
+    if (rule && onRule) onRule(rule.getAttribute('data-rule-from'));
+  });
+}

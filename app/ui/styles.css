@@ -1,0 +1,117 @@
+/* DeskAssistant 화면 공통 스타일 */
+:root {
+  --bg: #F4F5F7;
+  --card: #FFFFFF;
+  --line: #E5E7EB;
+  --line-2: #EEF0F3;
+  --ink: #111827;
+  --ink-2: #374151;
+  --sub: #6B7280;
+  --muted: #9CA3AF;
+  --blue: #2747D8;
+  --blue-weak: #EEF2FF;
+  --blue-ink: #1E3A8A;
+  --red: #B42318;
+  --red-weak: #FDECEC;
+  --amber: #9A4A06;
+  --amber-weak: #FEF3E2;
+  --green: #157F3B;
+  --green-weak: #E8F5EC;
+  --gray-weak: #F3F4F6;
+  --violet: #5B21B6;
+  --violet-weak: #F1EBFF;
+  --safe: #0F766E;
+  --safe-weak: #E6F6F4;
+  --radius: 14px;
+  --font: "Pretendard", "IBM Plex Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 14px/1.55 var(--font); color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: var(--blue); text-decoration: none; }
+.mono { font-family: var(--mono); }
+.sub { color: var(--sub); }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.hidden { display: none !important; }
+.row { display: flex; align-items: center; gap: 8px; }
+.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+svg.i.sm { width: 14px; height: 14px; }
+svg.i.lg { width: 22px; height: 22px; }
+
+/* ───── 버튼·입력 ───── */
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font-weight: 500; white-space: nowrap; }
+.btn:hover { background: #F9FAFB; }
+.btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600; }
+.btn.primary:hover { background: #2140C4; }
+.btn.ghost { border-color: transparent; background: transparent; }
+.btn.sm { height: 30px; padding: 0 10px; font-size: 13px; border-radius: 8px; }
+.btn:disabled { opacity: .5; cursor: default; }
+.input, textarea.input, select.input { width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; background: #fff; outline: none; }
+.input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(39, 71, 216, .12); }
+label.field { display: block; margin-bottom: 14px; }
+label.field > span { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+label.field > small { display: block; color: var(--sub); font-size: 12px; margin-top: 4px; }
+
+/* ───── 칩·배지 ───── */
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 999px; background: var(--gray-weak); color: var(--ink-2); font-size: 12.5px; white-space: nowrap; }
+.chip.blue { background: var(--blue-weak); color: var(--blue-ink); }
+.chip.safe { background: var(--safe-weak); color: var(--safe); }
+.chip.amber { background: var(--amber-weak); color: var(--amber); }
+.chip.red { background: var(--red-weak); color: var(--red); }
+.chip.violet { background: var(--violet-weak); color: var(--violet); }
+.tok { display: inline-block; padding: 0 5px; border-radius: 5px; background: var(--violet-weak); color: var(--violet); font-family: var(--mono); font-size: .92em; line-height: 1.5; }
+.real { border-bottom: 1.5px dotted var(--violet); }
+.pair { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; background: var(--violet-weak); color: var(--violet); font-size: 12.5px; }
+.pair b { font-weight: 600; color: var(--ink-2); }
+.tag { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 6px; font-size: 12.5px; font-weight: 700; color: #fff; white-space: nowrap; }
+.tag.conflict { background: var(--red); }
+.tag.outdated { background: #A15C07; }
+.tag.normal { background: var(--green); }
+.tag.noev { background: #4B5563; }
+.tag.blocked { background: #111827; }
+.badge { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: #D92D20; color: #fff; font-size: 11.5px; font-weight: 700; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: #fff; font-size: 13px; color: var(--ink-2); }
+.pill.ok { border-color: #BFE3D2; background: #F1FAF5; color: var(--green); }
+.pill.warn { border-color: #F5D9A8; background: #FFF8EC; color: var(--amber); }
+
+/* ───── 카드 ───── */
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.card-pad { padding: 18px 20px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line-2); }
+.card-head h3 { margin: 0; font-size: 15px; }
+.empty { padding: 36px 20px; text-align: center; color: var(--sub); }
+.toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 13.5px; z-index: 50; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+/* ───── 엔진 띠 ───── */
+.engines { display: flex; align-items: stretch; gap: 6px; }
+.eng { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: #fff; transition: box-shadow .2s, border-color .2s; }
+.eng-ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: none; }
+.eng-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.eng-t b { font-size: 13.5px; }
+.eng-t small { font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.eng.mask .eng-ic { background: var(--safe-weak); color: var(--safe); }
+.eng.rag .eng-ic { background: #E7F0FF; color: #1D4ED8; }
+.eng.qwen .eng-ic { background: #EFEBFF; color: #5B3FD6; }
+.eng.off { opacity: .55; }
+.eng.off .eng-ic { background: var(--amber-weak); color: var(--amber); }
+.eng.live { border-color: currentColor; }
+.eng.mask.live { color: var(--safe); box-shadow: 0 0 0 3px rgba(15,118,110,.15); }
+.eng.rag.live { color: #1D4ED8; box-shadow: 0 0 0 3px rgba(29,78,216,.15); }
+.eng.qwen.live { color: #5B3FD6; box-shadow: 0 0 0 3px rgba(91,63,214,.15); }
+.eng.live .eng-t b { color: currentColor; }
+.eng.live .eng-ic { animation: pulse 1.1s ease-in-out infinite; }
+@keyframes pulse { 50% { transform: scale(1.08); } }
+.eng-arrow { display: grid; place-items: center; color: var(--muted); }
+.engines.compact .eng { padding: 6px 8px; gap: 7px; border-radius: 10px; }
+.engines.compact .eng-ic { width: 26px; height: 26px; border-radius: 8px; }
+.engines.compact .eng-ic svg { width: 15px; height: 15px; }
+.engines.compact .eng-t b { font-size: 12px; }
+.engines.compact .eng-t small { font-size: 11px; }
+.chip.qwen { background: #EFEBFF; color: #5B3FD6; }
+.spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid #C7D2FE; border-top-color: var(--blue); animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
