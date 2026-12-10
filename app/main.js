@@ -318,6 +318,7 @@ async function screenshots(dir) {
   // 사용자 화면을 가리지 않도록 화면 밖에 띄운다
   state.main.setBounds({ x: -6000, y: 0, width: 1360, height: 880 });
   state.main.showInactive();
+  state.main.webContents.setBackgroundThrottling(false); // 화면 밖 창도 바로 다시 그리게
   await wait(Number(process.env.DESK_SHOT_BOOT) || 2500); // AutoRAG 상주 준비를 기다릴 때 늘린다
   const routes = (process.env.DESK_SHOT_ROUTES || 'check').split(',').filter(Boolean);
   for (const r of routes) {

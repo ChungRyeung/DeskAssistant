@@ -92,8 +92,8 @@ function drawStatus() {
   }
   bar.innerHTML = `${icon('lock', 'sm')}<span>${len ? `고른 글 ${len}자` : '고른 글 없음'}${piiTxt ? ' · ' + piiTxt : ''}</span>
     <span class="sep">|</span>
-    <span class="eng-mini mask">${icon('shield', 'sm')}${esc(ENGINE_KO[(st.masking || {}).engine] || '마스킹 모델')}</span>
     <span class="eng-mini rag">${icon('search', 'sm')}${ix.backend === 'autorag' ? 'AutoRAG Agent' : '로컬 검색'}</span>
+    <span class="eng-mini mask">${icon('shield', 'sm')}${esc(ENGINE_KO[(st.masking || {}).engine] || '마스킹 모델')}</span>
     <span class="eng-mini qwen">${icon('cloud', 'sm')}Qwen ${esc(md.model || '미설정')}</span>
     <span class="sep">|</span><span class="small" style="color:#9CA3AF">1–8 바로 실행 · 0 설정 · Esc 닫기</span>`;
   bar.classList.remove('hidden');
@@ -180,7 +180,7 @@ async function check() {
   const waitBody = (txt, act) => `${engineStrip(st, { active: act, compact: true })}
     <div class="waiting"><span class="spinner"></span><span>${esc(txt)}</span></div>
     <div class="small sub">링을 닫아도 계속돼요. 끝나면 알려 드려요</div>`;
-  panelAt(panelShell('규칙 충돌 검사', waitBody('검사를 준비하는 중', 'mask')));
+  panelAt(panelShell('규칙 충돌 검사', waitBody('검사를 준비하는 중', 'search')));
   R.cancel = { cancelled: false };
   try {
     const out = await runCheck(R.text, {
@@ -191,7 +191,7 @@ async function check() {
       onProgress: (txt, job) => {
         R.lastJob = job;
         const body = el('panel').querySelector('.body');
-        if (body) body.innerHTML = waitBody(txt, activeEngine(job) || 'both');
+        if (body) body.innerHTML = waitBody(txt, activeEngine(job) || 'all');
       },
     });
     R.busy = false;
@@ -239,12 +239,12 @@ function showCheckResult(res, job, ms) {
 async function related() {
   R.busy = true;
   compactMode();
-  panelAt(panelShell('관련 문서 찾기', `${engineStrip(R.status, { active: 'search', compact: true })}<div class="waiting"><span class="spinner"></span>내 PC에서 가리고 AutoRAG로 찾는 중</div>`));
+  panelAt(panelShell('관련 문서 찾기', `${engineStrip(R.status, { active: 'search', compact: true })}<div class="waiting"><span class="spinner"></span>AutoRAG로 내 PC 문서에서 찾는 중</div>`));
   try {
     const r = await api('/api/related', { text: R.text, top_k: 6 });
     const ix = r.backend === 'autorag' ? 'AutoRAG' : '로컬 검색';
     const body = `<div class="sumchips"><span class="chip ${r.backend === 'autorag' ? 'blue' : 'amber'}">${icon('search', 'sm')}${ix} 검색 · ${r.items.length}개${secs(r.ms) ? ' · ' + secs(r.ms) : ''}</span>
-        <span class="chip safe">${icon('lock', 'sm')}검색어도 가명으로 · ${(r.spans || []).length}건</span></div>
+        <span class="chip safe">${icon('lock', 'sm')}내 PC 안에서만 검색 · 밖으로 보낸 것 없음</span></div>
       ${r.items.map((h, i) => `<div class="hit"><b>[${i + 1}] ${esc(h.title)} <span class="small muted">${shortDate(h.date)}${h.has_history ? ' · 바뀐 이력 있음' : ''}</span></b>
         <div class="small">${esc((h.quote || '').slice(0, 140))}</div>
         ${h.original || h.file ? `<button class="src" data-open="${esc(h.original || h.file)}">원본 열기 ${icon('external', 'sm')}</button>` : ''}</div>`).join('') || '<div class="empty">찾은 문서가 없어요</div>'}`;
@@ -258,7 +258,7 @@ async function saveRule() {
   compactMode();
   try {
     await api('/api/rules', { text: R.text });
-    panelAt(panelShell('한 줄 규칙 저장', `<div class="banner">${icon('check', 'sm')}내 PC의 rules 폴더에 가명으로 저장했어요. 몇 초 안에 AutoRAG 색인에 반영돼 다음 검사부터 써요</div>
+    panelAt(panelShell('한 줄 규칙 저장', `<div class="banner">${icon('check', 'sm')}내 PC의 rules 폴더에 저장했어요. 몇 초 안에 AutoRAG 색인에 반영돼 다음 검사부터 써요</div>
       <div class="masked-box">${esc(R.text)}</div>`));
   } catch (e) { panelAt(panelShell('한 줄 규칙 저장', `<div class="banner err">${esc(e.message)}</div>`)); }
   R.busy = false;
@@ -295,7 +295,7 @@ async function shareSummary() {
 async function ask() {
   R.busy = true;
   compactMode();
-  panelAt(panelShell('내 문서에 묻기', `${engineStrip(R.status, { active: 'both', compact: true })}<div class="waiting"><span class="spinner"></span>질문을 가리고 AutoRAG로 찾아 Qwen에 묻는 중</div>`));
+  panelAt(panelShell('내 문서에 묻기', `${engineStrip(R.status, { active: 'all', compact: true })}<div class="waiting"><span class="spinner"></span>AutoRAG로 찾고, 가린 뒤 Qwen에 묻는 중</div>`));
   try {
     const r = await api('/api/ask', { question: R.text, top_k: 6 });
     const body = `<div class="small sub">${icon('cloud', 'sm')} Qwen에 보낸 질문 (가명)</div>

@@ -130,7 +130,7 @@ function callFacts(res) {
   const backend = retr.backend || res.backend || 'none';
   const searches = split.claims || 0;
   const candidates = (res.items || []).reduce((n, it) => n + (it.candidates || []).length, 0);
-  return {
+  const out = {
     backend,
     autorag: backend.includes('autorag'),
     local: backend.includes('local'),
@@ -145,9 +145,13 @@ function callFacts(res) {
     blocked: fin.blocked || 0,
     unverified: fin.unverified || 0,
     sent: fin.sent || 0,
-    masked: maskPairs(res).filter((p) => !p.hold).length,
+    draftMasked: maskPairs(res).filter((p) => !p.hold).length,
+    // 새 순서(찾고 → 가리고 → 보냄)에서는 근거 조각도 보내기 직전에 가린다. 서버가 그 수를 주면 더한다
+    chunkMasked: Number((stepOf(res, 'mask') || {}).chunk_spans ?? (stepOf(res, 'mask') || {}).evidence_spans ?? 0) || 0,
     holds: (res.holds || []).length,
   };
+  out.masked = out.draftMasked + out.chunkMasked;
+  return out;
 }
 
 function searchLabel(f) {
@@ -164,9 +168,10 @@ function callChips(res) {
   const qwen = f.calls
     ? `Qwen ${esc(f.model || '')} ${f.calls}회${secs(f.judgeMs) ? ' · ' + secs(f.judgeMs) : ''}`
     : `Qwen 호출 0회 · ${res.status === 'BLOCKED' ? '보내기 전 검사에서 막음' : (f.model ? '근거가 없어 보내지 않음' : '판정 모델 미연결')}`;
+  const maskTxt = f.chunkMasked ? `가명 처리 ${f.masked}건 (초안 ${f.draftMasked} · 근거 ${f.chunkMasked})` : `가명 처리 ${f.masked}건`;
   return `
-    <span class="chip ${f.unverified ? 'red' : 'safe'}">${icon('lock', 'sm')}가명 처리 ${f.masked}건 · ${safeTxt}</span>
     <span class="chip ${f.autorag && !f.local ? 'blue' : (f.local ? 'amber' : '')}">${icon('search', 'sm')}${esc(searchLabel(f))} 검색 ${f.searches}회 · 후보 ${f.candidates}건</span>
+    <span class="chip ${f.unverified ? 'red' : 'safe'}">${icon('lock', 'sm')}${maskTxt} · ${safeTxt}</span>
     <span class="chip ${f.calls ? 'qwen' : ''}">${icon('cloud', 'sm')}${qwen}</span>`;
 }
 
@@ -254,8 +259,8 @@ function itemCard(it, opts = {}) {
   </article>`;
 }
 
-/* ───── 엔진 띠: 마스킹 모델(내 PC) → AutoRAG Agent → Qwen API ───── */
-// active: 'mask' | 'search' | 'judge' | null (검사 중이면 그 엔진에 불이 들어온다)
+/* ───── 엔진 띠: AutoRAG Agent(내 PC 원문 검색) → 마스킹 모델(보내기 직전) → Qwen API ───── */
+// active: 'search' | 'mask' | 'judge' | 'all' | null (검사 중이면 그 엔진에 불이 들어온다)
 function engineStrip(status, { active = null, facts = null, compact = false } = {}) {
   const st = status || {};
   const m = st.masking || {};
@@ -265,39 +270,42 @@ function engineStrip(status, { active = null, facts = null, compact = false } = 
   try { host = new URL(md.base_url).host.replace(/^.*?(\w+\.aliyuncs\.com)$/, '$1'); } catch (_) { /* 주소 없음 */ }
   const docs = (st.counts || {}).latest ?? ix.doc_count ?? 0;
   const ragOn = ix.backend === 'autorag';
+  const lit = (key) => active === key || active === 'all';
   const node = (key, cls, ic, name, sub, ok) => `
-    <div class="eng ${cls} ${active === key || (active === 'both' && key !== 'mask') ? 'live' : ''} ${ok ? '' : 'off'}">
+    <div class="eng ${cls} ${lit(key) ? 'live' : ''} ${ok ? '' : 'off'}">
       <span class="eng-ic">${icon(ic)}</span>
       <span class="eng-t"><b>${name}</b><small>${sub}</small></span>
     </div>`;
+  const arrow = `<span class="eng-arrow">${icon('arrow', 'sm')}</span>`;
+  const ragOk = facts ? facts.autorag : ragOn;
+  const qwenOk = facts ? facts.calls > 0 : md.ready;
   if (compact) {
-    const short = {
-      mask: facts ? `가명 ${facts.masked}건` : '내 PC',
-      rag: facts ? (facts.autorag ? `검색 ${facts.searches}회` : '로컬 검색') : (ragOn ? `문서 ${docs}개` : (ragState(ix) === 'starting' ? '준비 중' : '꺼짐')),
-      qwen: facts ? `${facts.calls}회` : esc(md.model || '미설정'),
-    };
-    return `<div class="engines compact">${node('mask', 'mask', 'shield', '마스킹', short.mask, m.connected !== false)}<span class="eng-arrow">${icon('arrow', 'sm')}</span>${node('search', 'rag', 'search', 'AutoRAG', short.rag, facts ? facts.autorag : ragOn)}<span class="eng-arrow">${icon('arrow', 'sm')}</span>${node('judge', 'qwen', 'cloud', 'Qwen API', short.qwen, facts ? facts.calls > 0 : md.ready)}</div>`;
+    const rag = facts ? (facts.autorag ? `검색 ${facts.searches}회` : '로컬 검색') : (ragOn ? `문서 ${docs}개` : (ragState(ix) === 'starting' ? '준비 중' : '꺼짐'));
+    const mask = facts ? `가명 ${facts.masked}건` : '보내기 직전';
+    const qwen = facts ? `${facts.calls}회` : esc(md.model || '미설정');
+    return `<div class="engines compact">${node('search', 'rag', 'search', 'AutoRAG', rag, ragOk)}${arrow}${node('mask', 'mask', 'shield', '마스킹', mask, m.connected !== false)}${arrow}${node('judge', 'qwen', 'cloud', 'Qwen API', qwen, qwenOk)}</div>`;
   }
-  const maskSub = facts ? `가명 ${facts.masked}건 · 내 PC` : `${esc(ENGINE_KO[m.engine] || m.label || '마스킹 모델')} · 내 PC`;
   const ragSub = facts
-    ? `${facts.autorag ? '' : '로컬 · '}검색 ${facts.searches}회 · 후보 ${facts.candidates}개`
-    : (ragOn ? `색인 문서 ${docs}개${(ix.message || '').includes('상주') ? ' · 상주 검색' : ''}` : (ragState(ix) === 'starting' ? '준비 중' : '꺼짐 · 로컬 검색으로'));
+    ? `${facts.autorag ? '' : '로컬 · '}내 PC 원문 검색 ${facts.searches}회 · 후보 ${facts.candidates}개`
+    : (ragOn ? `내 PC 원문 · 문서 ${docs}개${(ix.message || '').includes('상주') ? ' · 상주 검색' : ''}` : (ragState(ix) === 'starting' ? '준비 중' : '꺼짐 · 로컬 검색으로'));
+  const maskSub = facts ? `보내기 직전 가명 ${facts.masked}건` : `${esc(ENGINE_KO[m.engine] || m.label || '마스킹 모델')} · 보내기 직전`;
   const qwenSub = facts
     ? `${esc(facts.model || md.model || '')} · 호출 ${facts.calls}회`
     : (md.ready ? `${esc(md.model || '')}${host ? ' · ' + esc(host) : ''}` : '키 또는 주소 없음');
-  return `<div class="engines ${compact ? 'compact' : ''}">
-    ${node('mask', 'mask', 'shield', '마스킹 모델', maskSub, m.connected !== false)}
-    <span class="eng-arrow">${icon('arrow', 'sm')}</span>
-    ${node('search', 'rag', 'search', 'AutoRAG Agent', ragSub, facts ? facts.autorag : ragOn)}
-    <span class="eng-arrow">${icon('arrow', 'sm')}</span>
-    ${node('judge', 'qwen', 'cloud', 'Qwen API', qwenSub, facts ? facts.calls > 0 : md.ready)}
+  return `<div class="engines">
+    ${node('search', 'rag', 'search', 'AutoRAG Agent', ragSub, ragOk)}${arrow}
+    ${node('mask', 'mask', 'shield', '마스킹 모델', maskSub, m.connected !== false)}${arrow}
+    ${node('judge', 'qwen', 'cloud', 'Qwen API', qwenSub, qwenOk)}
   </div>`;
 }
 
+// 서버 작업의 단계 이름 → 불 켤 엔진. 문장마다 찾고·가리고·묻기를 되풀이하는 동안은 셋 다 켠다
 function activeEngine(job) {
   if (!job) return null;
-  if (job.step === 'mask' || job.step === 'queued') return 'mask';
-  if (job.step === 'judge') return 'both';
+  const s = job.step || '';
+  if (s === 'queued' || /search|retriev/.test(s)) return 'search';
+  if (/mask/.test(s)) return 'mask';
+  if (/judge/.test(s)) return 'all';
   return null;
 }
 
@@ -306,15 +314,15 @@ function progressText(job, modelName, searchBackend) {
   const p = job.progress || {};
   const model = p.model || modelName || '';
   const backend = p.search || searchBackend || 'autorag';
-  const search = backend === 'autorag' ? 'AutoRAG로' : '로컬 검색으로';
-  switch (job.step) {
-    case 'queued': return '검사를 준비하는 중';
-    case 'mask': return '내 PC에서 개인정보를 가리는 중';
-    case 'judge':
-      return `${search} 근거 찾는 중 · Qwen${model ? `(${model})` : ''} 판정 중${p.total ? ` · 문장 ${p.done || 0}/${p.total}` : ''}`;
-    case 'done': return '정리하는 중';
-    default: return '검사하는 중';
-  }
+  const search = backend === 'autorag' ? 'AutoRAG' : '로컬 검색';
+  const n = p.total ? ` · 문장 ${p.done || 0}/${p.total}` : '';
+  const s = job.step || '';
+  if (s === 'queued') return '검사를 준비하는 중';
+  if (/search|retriev/.test(s)) return `${search}로 내 PC 문서에서 근거 찾는 중${n}`;
+  if (/mask/.test(s)) return `Qwen에 보내기 전에 내 PC에서 개인정보를 가리는 중${n}`;
+  if (/judge/.test(s)) return `${search}로 찾고 · 가리고 · Qwen${model ? `(${model})` : ''}으로 판정 중${n}`;
+  if (s === 'done') return '정리하는 중';
+  return '검사하는 중';
 }
 
 // 검사: 서버 작업(/api/jobs)으로 돌리고 진행을 알려 준다. 작업 API 가 없으면 /api/check 로 한 번에
@@ -324,7 +332,7 @@ async function runCheck(draft, { origin = 'main', onProgress, modelName, searchB
     job = await api('/api/jobs', { kind: 'check', draft, origin });
   } catch (e) {
     if (!/없는 주소|404/.test(e.message)) throw e;
-    onProgress && onProgress(`내 PC에서 가리고, ${searchBackend === 'local' ? '로컬 검색' : 'AutoRAG'}로 찾고, Qwen으로 판정하는 중`);
+    onProgress && onProgress(`${searchBackend === 'local' ? '로컬 검색' : 'AutoRAG'}로 찾고, 보내기 직전에 가리고, Qwen으로 판정하는 중`);
     return { result: await api('/api/check', { draft, session_id: `UI-${Date.now()}` }), job: null };
   }
   for (;;) {

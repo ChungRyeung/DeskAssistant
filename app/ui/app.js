@@ -77,10 +77,10 @@ function renderCheck() {
   const res = S.result;
   view().innerHTML = `
     <div class="page-head">
-      <div><h1>초안 검사</h1><p>AI에게 보낼 글의 개인정보는 내 PC에서 먼저 가리고, AutoRAG로 찾은 최신 기준과 대조해요</p></div>
+      <div><h1>초안 검사</h1><p>AutoRAG가 내 PC 문서에서 최신 기준을 찾고, Qwen에 보내기 직전에 개인정보를 가려 대조해요</p></div>
       ${indexPill()}
     </div>
-    <div id="engineStrip" style="margin-bottom:20px">${engineStrip(S.status, { active: S.running ? (S.active || 'mask') : null, facts: res ? callFacts(res) : null })}</div>
+    <div id="engineStrip" style="margin-bottom:20px">${engineStrip(S.status, { active: S.running ? (S.active || 'search') : null, facts: res ? callFacts(res) : null })}</div>
     <div class="cols">
       <div class="stack" id="mainCol">${res ? resultMainHtml(res) : inputHtml()}</div>
       <aside class="card side" id="sideCol">${sideHtml(res)}</aside>
@@ -195,7 +195,7 @@ async function startCheck() {
   if (!draft) { toast('검사할 글을 붙여넣어 주세요'); return; }
   if (S.running) return;
   S.running = true;
-  S.active = 'mask';
+  S.active = 'search';
   S.result = null;
   S.progress = '검사를 준비하는 중';
   renderCheck();
@@ -209,7 +209,7 @@ async function startCheck() {
         S.progress = txt;
         const el = $('#progressText');
         if (el) el.textContent = txt;
-        const act = activeEngine(job) || 'both';
+        const act = activeEngine(job) || 'all';
         if (act !== S.active) {
           S.active = act;
           const strip = $('#engineStrip');
@@ -273,7 +273,7 @@ function resultMainHtml(res) {
       <div class="row" style="margin-bottom:8px"><b>바뀐 규칙 한 줄로 남기기</b></div>
       <div class="row"><input class="input grow" id="ruleText" placeholder="예: 외부 공유는 공유 드라이브 '고객사' 폴더 링크로만 한다">
         <button class="btn primary" id="saveRule">저장 ${icon('enter', 'sm')}</button></div>
-      <div class="small sub" style="margin-top:6px">내 PC의 rules 폴더에 가명으로 저장되고, 몇 초 안에 다음 검사부터 반영돼요</div>
+      <div class="small sub" style="margin-top:6px">내 PC의 rules 폴더에 저장되고, 몇 초 안에 AutoRAG 색인에 들어가 다음 검사부터 반영돼요</div>
     </div>`;
 }
 
@@ -429,18 +429,19 @@ function hostOf(url) {
 function stepsHtml(res) {
   const model = S.status?.model || {};
   const host = hostOf(model.base_url);
+  const maskName = ENGINE_KO[(S.status?.masking || {}).engine] || '마스킹 모델';
   if (!res) {
     // 검사 전: 이 검사가 무엇을 어디서 하는지 미리 보여 준다
     return `
-      <p class="small sub" style="margin:0 0 12px">검사하면 이 순서로 진행돼요. 실명은 내 PC 밖으로 나가지 않아요.</p>
+      <p class="small sub" style="margin:0 0 12px">검사하면 이 순서로 진행돼요. 찾는 건 내 PC 안에서 실명 그대로, 밖으로 나가는 건 가린 글만이에요.</p>
       <div class="zone pc"><div class="zone-head">${icon('monitor', 'sm')}내 PC 안</div>
-        ${stepRow({ title: '개인정보 가리기', note: ENGINE_KO[(S.status?.masking || {}).engine] || '마스킹 모델', state: 'idle', body: '<p>이름·연락처·계좌를 가명(인물_A, 전화_1)으로 바꿔요</p>' })}
-        ${stepRow({ title: 'AutoRAG로 근거 찾기', note: '가린 최신 문서만 색인', state: 'idle', body: '<p>문장마다 내 문서에서 최신 기준을 찾아요</p>' })}
+        ${stepRow({ title: 'AutoRAG로 근거 찾기', note: '내 PC 원문', state: 'idle', body: '<p>문장마다 내 문서에서 최신 기준을 찾아요. 이 단계는 PC 밖으로 아무것도 보내지 않아요</p>' })}
+        ${stepRow({ title: '보내기 직전에 가리기', note: esc(maskName), state: 'idle', body: '<p>Qwen에 보낼 문장과 찾은 근거 조각의 이름·연락처·계좌를 가명(인물_A, 전화_1)으로 바꿔요</p>' })}
         ${stepRow({ title: '보내기 전 검사', state: 'idle', body: '<p>보내기 직전 본문 전체를 다시 검사해 실명이 남으면 막아요</p>' })}
       </div>
       <div class="boundary">${icon('arrowUp', 'sm')}<span>여기서부터 PC 밖 · <b>가명 글만</b> 나가요</span></div>
       <div class="zone out"><div class="zone-head">${icon('cloud', 'sm')}PC 밖 · Qwen API${host ? ` <small>${esc(host)}</small>` : ''}</div>
-        ${stepRow({ title: 'Qwen으로 판정', note: esc(model.model || '모델 미설정'), state: 'idle', body: '<p>가명 문장과 근거 조각을 대조해 충돌·구버전·정상을 정해요</p>' })}
+        ${stepRow({ title: 'Qwen으로 판정', note: esc(model.model || '모델 미설정'), state: 'idle', body: '<p>가명 문장과 가명 근거 조각을 대조해 충돌·구버전·정상을 정해요</p>' })}
       </div>
       <div class="boundary">${icon('monitor', 'sm')}<span>결과만 다시 내 PC로 · 실명은 이 화면에서만 되돌려요</span></div>`;
   }
@@ -458,9 +459,20 @@ function stepsHtml(res) {
   const engineWarn = mask.engine_id === 'rules' || mask.warning;
 
   let html = `<div class="zone pc"><div class="zone-head">${icon('monitor', 'sm')}내 PC 안 <small>실명이 있는 곳</small></div>`;
+  if (split.claims) html += stepRow({ title: '문장 나누기', body: `<p>${split.claims}개 문장으로 나눠 하나씩 대조</p>` });
+  if (res.status !== 'BLOCKED' || retr.backend) {
+    const docs = [...new Set((retr.found || []).map((c) => c.title))].slice(0, 6);
+    html += stepRow({
+      title: f.autorag ? 'AutoRAG로 근거 찾기' : '근거 찾기', note: f.autorag ? '내 PC 원문' : esc(searchLabel(f)), time: secs(f.retrMs),
+      state: f.local ? 'warn' : 'ok', warn: f.local,
+      body: `<p>${f.autorag ? 'AutoRAG Agent(@autorag/librarian) 키워드+의미 검색' : '내 PC 로컬 검색'} · 검색 ${f.searches}회 · 후보 ${f.candidates}개</p>
+        <p class="small sub">찾는 동안은 PC 밖으로 보낸 것 없음</p>
+        ${docs.length ? `<div class="chips">${docs.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}`,
+    });
+  }
   html += stepRow({
-    title: '개인정보 가리기', note: esc(ENGINE_KO[mask.engine_id] || mask.engine || ''), time: secs(mask.ms), state: engineWarn ? 'warn' : 'ok', warn: engineWarn,
-    body: `<p>${pairs.length ? `${esc(kindTxt)} → 가명 ${pairs.length}건` : '가릴 개인정보 없음'}${f.holds ? ` · 확인 필요 ${f.holds}건은 보류로 가림` : ''}</p>
+    title: '보내기 직전에 가리기', note: esc(ENGINE_KO[mask.engine_id] || mask.engine || ''), time: secs(mask.ms), state: engineWarn ? 'warn' : 'ok', warn: engineWarn,
+    body: `<p>${pairs.length ? `초안의 ${esc(kindTxt)} → 가명 ${pairs.length}건` : '초안에 가릴 개인정보 없음'}${f.chunkMasked ? ` · 근거 조각 ${f.chunkMasked}건` : ''}${f.holds ? ` · 확인 필요 ${f.holds}건은 보류로 가림` : ''}</p>
       ${engineWarn && mask.warning ? `<p class="small" style="color:var(--amber)">${esc(mask.warning)}</p>` : ''}
       ${pairs.length ? `<div class="chips">${pairs.slice(0, 6).map((p) => `<span class="chip">${esc(p.real)} → <span class="tok">${esc(p.token)}</span></span>`).join('')}</div>` : ''}`,
   });
@@ -470,15 +482,6 @@ function stepsHtml(res) {
     html += `<div class="boundary">${icon('lock', 'sm')}<span>PC 밖으로 나간 글 <b>0건</b> · Qwen 호출 0회</span></div>`;
     return html;
   }
-  if (split.claims) html += stepRow({ title: '문장 나누기', body: `<p>${split.claims}개 문장으로 나눠 하나씩 대조</p>` });
-  const docs = [...new Set((retr.found || []).map((c) => c.title))].slice(0, 6);
-  html += stepRow({
-    title: f.autorag ? 'AutoRAG로 근거 찾기' : '근거 찾기', note: f.autorag ? '' : esc(searchLabel(f)), time: secs(f.retrMs),
-    state: f.local ? 'warn' : 'ok', warn: f.local,
-    body: `<p>${f.autorag ? 'AutoRAG Agent(@autorag/librarian) 키워드+의미 검색' : '내 PC 로컬 검색'} · 검색 ${f.searches}회 · 후보 ${f.candidates}개</p>
-      <p class="small sub">가명으로 저장된 최신 문서만 찾아요</p>
-      ${docs.length ? `<div class="chips">${docs.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}`,
-  });
   const safeOk = fin.ok !== false && !f.unverified;
   html += stepRow({
     title: '보내기 전 검사', state: safeOk ? 'ok' : 'bad',
@@ -510,8 +513,8 @@ function stepsHtml(res) {
 function footBadges(res) {
   const f = callFacts(res);
   return `<span class="chip ${f.autorag ? 'blue' : 'amber'}">${icon('search', 'sm')}${f.autorag ? 'AutoRAG' : '로컬'} 검색 ${f.searches}회</span>
-    <span class="chip qwen">${icon('cloud', 'sm')}Qwen ${esc(f.model || '')} ${f.calls}회</span>
-    <span class="chip safe">${icon('lock', 'sm')}밖으로 나간 실명 0</span>`;
+    <span class="chip safe">${icon('lock', 'sm')}가명 ${f.masked}건 · 밖으로 나간 실명 0</span>
+    <span class="chip qwen">${icon('cloud', 'sm')}Qwen ${esc(f.model || '')} ${f.calls}회</span>`;
 }
 
 function evidenceHtml(res) {
@@ -611,18 +614,18 @@ function bindHoldDetail(h) {
 /* ───────── 문서함 ───────── */
 const DOC_KIND = { doc: '문서', chat: 'AI 대화', rule: '한 줄 규칙' };
 async function renderDocs() {
-  view().innerHTML = `<div class="page-head"><div><h1>문서함</h1><p>AutoRAG가 찾는 최신 문서예요. 저장할 때 내 PC에서 가린 글이라, AutoRAG도 Qwen도 실명을 보지 않아요</p></div>${indexPill()}</div>
+  view().innerHTML = `<div class="page-head"><div><h1>문서함</h1><p>AutoRAG가 내 PC 안에서 찾는 최신 문서예요. 찾는 건 원문 그대로, Qwen에 근거로 보낼 때만 가려요</p></div>${indexPill()}</div>
     <div class="card"><div class="empty">불러오는 중…</div></div>`;
   let docs = [];
   try { docs = await api('/api/docs'); } catch (e) { toast(e.message); }
   const totalMasked = docs.reduce((n, d) => n + (d.masked || 0), 0);
   view().querySelector('.card').outerHTML = `
-    <div class="banner" style="margin-bottom:16px">${icon('lock', 'sm')}문서 ${docs.length}개 · 저장할 때 가린 개인정보 ${totalMasked}건 · 원본 파일은 그대로 두고 가린 사본만 색인해요</div>
+    <div class="banner" style="margin-bottom:16px">${icon('lock', 'sm')}문서 ${docs.length}개 · 근거로 보낼 때 가릴 개인정보 ${totalMasked}건 · 원본 파일은 그대로 둬요</div>
     <div class="card">
       ${docs.length ? docs.map((d) => `<a class="doc-row" href="#doc/${encodeURIComponent(d.doc_id)}">
         <div><div class="t">${esc(d.title)}</div>
           <div class="small sub">${DOC_KIND[d.kind] || esc(d.kind)} · ${esc(d.version ? 'v' + d.version : '')} ${shortDate(d.date)}${d.original_name ? ' · ' + esc(d.original_name) : ''}${d.history ? ` · 이전 판 ${d.history}개` : ''}${d.changes ? ` · 바뀐 곳 ${d.changes}` : ''}</div></div>
-        <span class="chip ${d.masked ? 'violet' : ''}">${icon('lock', 'sm')}가린 ${d.masked || 0}건</span></a>`).join('')
+        <span class="chip ${d.masked ? 'violet' : ''}">${icon('lock', 'sm')}개인정보 ${d.masked || 0}건</span></a>`).join('')
         : '<div class="empty">아직 문서가 없어요. 설정에서 예시 자료를 넣거나 파일을 끌어다 놓아 주세요</div>'}
     </div>`;
 }
@@ -637,9 +640,9 @@ async function renderDoc(id) {
       <p>${esc(DOC_KIND[d.kind] || d.kind || '')} ${d.version ? 'v' + esc(d.version) : ''} · ${shortDate(d.date)}</p></div>
       ${d.original ? `<button class="btn" data-open="${esc(d.original)}">${icon('external', 'sm')}원본 열기</button>` : ''}</div>
     <div class="card" style="margin-bottom:16px">
-      <div class="twin">
-        <div><h6>${icon('monitor', 'sm')}내 화면 <span class="chip">실명</span></h6><div class="doc-body">${esc(d.body_real || '')}</div></div>
-        <div><h6>${icon('search', 'sm')}AutoRAG가 색인한 글 <span class="chip violet">가명</span></h6><div class="doc-body">${decorateMasked(d.body || '', [...new Set(((d.body || '').match(/[가-힣A-Za-z]+_[A-Z0-9]+/g) || []))])}</div></div>
+      <div class="twin ${d.body && d.body_real && d.body !== d.body_real ? '' : 'one'}">
+        <div><h6>${icon('search', 'sm')}AutoRAG가 읽는 원문 <span class="chip">실명 · 내 PC 안</span></h6><div class="doc-body">${esc(d.body_real || d.body || '')}</div></div>
+        ${d.body && d.body_real && d.body !== d.body_real ? `<div><h6>${icon('cloud', 'sm')}Qwen에 근거로 나갈 때 <span class="chip violet">가명</span></h6><div class="doc-body">${decorateMasked(d.body, [...new Set((d.body.match(/[가-힣A-Za-z]+_[A-Z0-9]+/g) || []))])}</div></div>` : ''}
       </div>
     </div>
     <div class="card"><div class="card-head"><h3>바뀐 내용 (무엇이·언제·왜)</h3><span class="small sub">${hist.length}곳</span></div>
@@ -654,7 +657,7 @@ async function renderDoc(id) {
 /* ───────── 파일 관리자: AutoRAG로 묻기 ───────── */
 function renderFiles() {
   view().innerHTML = `
-    <div class="page-head"><div><h1>파일 관리자</h1><p>내 문서에 물어보면 AutoRAG가 찾고 Qwen이 답해요. 질문의 실명도 보내기 전에 가려요</p></div>${indexPill()}</div>
+    <div class="page-head"><div><h1>파일 관리자</h1><p>내 문서에 물어보면 AutoRAG가 내 PC에서 찾고, 질문과 찾은 조각을 가린 뒤 Qwen이 답해요</p></div>${indexPill()}</div>
     <div style="margin-bottom:16px">${engineStrip(S.status)}</div>
     <div class="card card-pad">
       <div class="row"><input class="input grow" id="askQ" placeholder="예: 출장비 정산은 언제까지 해야 해?"><button class="btn primary" id="askGo">${icon('search', 'sm')}묻기</button></div>
@@ -664,7 +667,7 @@ function renderFiles() {
     const q = $('#askQ').value.trim();
     if (!q) return;
     const out = $('#askOut');
-    out.innerHTML = '<div class="banner"><span class="spinner"></span>내 PC에서 질문을 가리고 AutoRAG로 찾는 중</div>';
+    out.innerHTML = '<div class="banner"><span class="spinner"></span>AutoRAG로 내 PC에서 찾고, 가린 뒤 Qwen에 묻는 중</div>';
     try {
       const r = await api('/api/ask', { question: q, top_k: 6 });
       out.innerHTML = `
@@ -686,7 +689,7 @@ function renderFiles() {
 
 /* ───────── AI 공유 ───────── */
 async function renderShare() {
-  view().innerHTML = `<div class="page-head"><div><h1>AI 공유</h1><p>다른 AI에 넘길 때도 가린 글만. 웹 AI에는 가명 요약을, Claude Code·Cursor에는 가린 최신 폴더만 읽기 전용으로 열어요</p></div></div>
+  view().innerHTML = `<div class="page-head"><div><h1>AI 공유</h1><p>다른 AI에 넘길 때도 가린 글만. 웹 AI에는 가명 요약을, Claude Code·Cursor에는 MCP로 정해진 폴더만 읽기 전용으로 열어요</p></div></div>
     <div class="form-grid"><div class="card" id="sumCard"><div class="empty">불러오는 중…</div></div><div class="card" id="mcpCard"><div class="empty">불러오는 중…</div></div></div>`;
   try {
     const s = await api('/api/share/summary');
@@ -699,7 +702,7 @@ async function renderShare() {
   try {
     const m = await api('/api/share/mcp');
     $('#mcpCard').innerHTML = `<div class="card-head"><h3>Claude Code · Cursor 연결 (MCP)</h3><span class="chip blue">${esc(m.engine || '')}</span></div>
-      <div class="card-pad"><div class="small sub">열어 주는 폴더 · 가린 최신 문서 ${m.doc_count}개</div><div class="mono small" style="margin:4px 0 12px">${esc(m.folder || '')}</div>
+      <div class="card-pad"><div class="small sub">열어 주는 폴더 · 문서 ${m.doc_count}개</div><div class="mono small" style="margin:4px 0 12px">${esc(m.folder || '')}</div>
       <div class="small sub">열어 주지 않는 것</div><div class="row wrap" style="margin:6px 0 12px">${(m.blocked || []).map((b) => `<span class="chip red">${esc(b)}</span>`).join('')}</div>
       ${m.claude_code ? `<div class="small sub">Claude Code</div><pre class="code">${esc(m.claude_code)}</pre>` : ''}
       <div class="small sub">설정 JSON (${esc(m.cursor_path || '')})</div><pre class="code">${esc(m.json || '')}</pre></div>`;
