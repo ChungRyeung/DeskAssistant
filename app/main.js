@@ -14,7 +14,7 @@ const crypto = require('crypto');
 
 const ROOT = process.env.DESK_ROOT ? path.resolve(process.env.DESK_ROOT) : path.resolve(__dirname, '..');
 const TOKEN = crypto.randomBytes(24).toString('base64url');
-const state = { port: 8770, backend: null, main: null, ring: null, tray: null, sel: null, selWait: null, quitting: false, lastSel: null };
+const state = { port: 8770, backend: null, main: null, ring: null, tray: null, sel: null, selWait: null, quitting: false, lastSel: null, escHeld: false };
 const log = (...a) => console.log('[desk]', ...a);
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -143,12 +143,45 @@ function createRing() {
   });
   state.ring.setAlwaysOnTop(true, 'screen-saver');
   state.ring.loadURL(pageUrl('overlay.html'));
-  state.ring.on('hide', () => { if (!state.ring.isDestroyed()) state.ring.webContents.send('desk:ring-hidden'); });
+  state.ring.on('show', () => holdEscape(true));
+  state.ring.on('hide', () => {
+    holdEscape(false);
+    if (!state.ring.isDestroyed()) state.ring.webContents.send('desk:ring-hidden');
+  });
   state.ring.on('blur', async () => {
     const s = await api('/api/settings').catch(() => null);
     if (s?.ring?.close_on_blur !== false && state.ring.isVisible()) state.ring.hide();
   });
   keepInsideApp(state.ring);
+}
+
+// 링이 떠 있는 동안만 Esc 를 전역 단축키로 잡는다. 링 창이 앞 창이 되지 못해도(아래 focusRing 참고)
+// Esc 는 링으로 온다. 링에서는 폴더 안이면 한 단계 위로, 아니면 닫는다.
+function holdEscape(on) {
+  if (on && !state.escHeld) {
+    try {
+      state.escHeld = globalShortcut.register('Escape', () => {
+        if (state.ring && state.ring.isVisible()) state.ring.webContents.send('desk:ring-escape');
+      });
+    } catch (_) { state.escHeld = false; }
+  } else if (!on && state.escHeld) {
+    globalShortcut.unregister('Escape');
+    state.escHeld = false;
+  }
+}
+
+// Windows 는 앞 창이 아닌 프로세스가 창을 앞으로 가져오는 것을 막는다. 고른 글을 가져오려고 도우미가
+// 앞 창에 Ctrl+C 를 보낸 뒤에는 이 앱이 '마지막 입력을 받은 프로세스'가 아니어서 focus() 가 무시되고,
+// 링은 보이지만 키 입력(Esc·숫자·화살표·붙여 넣기 칸)은 원래 앱으로 간다. 그래서 도우미가 대신 앞으로 가져온다.
+async function focusRing() {
+  state.ring.focus();
+  if (process.platform === 'win32' && state.sel && !state.ring.isFocused()) {
+    const h = state.ring.getNativeWindowHandle();
+    const hwnd = h.length >= 8 ? h.readBigUInt64LE(0) : BigInt(h.readUInt32LE(0));
+    await helper(`focus\t${hwnd}`, 'focus', 800);
+    state.ring.focus();
+  }
+  state.ring.webContents.focus();
 }
 
 function showMain(payload) {
@@ -164,7 +197,7 @@ function showMain(payload) {
 function startSelectionHelper() {
   if (process.platform !== 'win32') return;
   state.sel = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'selection.ps1')], { windowsHide: true });
-  state.waits = { done: [], keys: [], up: [] };
+  state.waits = { done: [], keys: [], up: [], focus: [] };
   let buf = '';
   state.sel.stdout.on('data', (d) => {
     buf += d.toString('utf8');
@@ -172,7 +205,8 @@ function startSelectionHelper() {
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i).replace(/\r$/, '');
       buf = buf.slice(i + 1);
-      const kind = line.startsWith('done') ? 'done' : line.startsWith('keys-') ? 'keys' : line.trim() === 'up' ? 'up' : null;
+      const kind = line.startsWith('done') ? 'done' : line.startsWith('keys-') ? 'keys' : line.startsWith('focus-') ? 'focus'
+        : line.trim() === 'up' ? 'up' : null;
       if (kind && state.waits[kind].length) state.waits[kind].shift()(line);
     }
   });
@@ -244,11 +278,11 @@ async function openRing(run) {
   const area = screen.getDisplayNearestPoint(pt).workArea;
   state.ring.setBounds(area);
   state.ring.show();
-  state.ring.focus();
   state.ring.webContents.send('desk:ring-open', {
     text: sel.text, app: sel.app, proc: sel.proc, terminal: !!sel.terminal,
     x: pt.x - area.x, y: pt.y - area.y, w: area.width, h: area.height, run,
   });
+  await focusRing();
   const s = await api('/api/settings').catch(() => null);
   if (!run && s?.ring?.hold_to_show && state.sel) {
     // 단축키를 뗄 때 커서 아래 버블을 실행한다
@@ -263,6 +297,8 @@ async function registerShortcuts() {
   globalShortcut.unregisterAll();
   const s = await api('/api/settings').catch(() => null);
   const ring = s?.ring || {};
+  state.escHeld = false; // unregisterAll 이 링의 Esc 도 풀었다
+  if (state.ring && state.ring.isVisible()) holdEscape(true);
   const pairs = [
     [ring.hotkey || 'Control+Alt+K', () => openRing()],
     [ring.hotkey_check, () => openRing('check')],

@@ -350,11 +350,17 @@
   }
   window.run = run; // 개발용 스크린샷
 
+  // Esc: 폴더 안이면 한 단계 위로, 아니면 닫는다. 앱에서는 링이 떠 있는 동안 메인 프로세스가 Esc 를
+  // 전역으로 잡아 onRingEscape 로 보내 준다(링 창이 앞 창이 아니어도 닫히게).
+  function escape() {
+    if (ST.mode === 'ring' && ST.stack.length) { ST.stack.pop(); ST.focus = 0; renderRing(); return; }
+    close();
+  }
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.preventDefault();
-      if (ST.mode === 'ring' && ST.stack.length) { ST.stack.pop(); ST.focus = 0; renderRing(); return; }
-      close();
+      escape();
       return;
     }
     if (ST.mode !== 'ring') return;
@@ -397,6 +403,7 @@
 
   if (native) {
     native.onRingOpen(open);
+    native.onRingEscape(escape);
     native.onRingHidden(() => { ST.job = null; root.innerHTML = ''; });
     // 누르고 있는 동안만 링 보이기: 단축키를 떼면 커서 아래 버블을 실행하고, 버블 밖이면 닫는다
     native.onRingRelease(() => {

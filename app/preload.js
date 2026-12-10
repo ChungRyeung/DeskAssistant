@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('desk', {
   sendKeys: (accel) => ipcRenderer.invoke('desk:send-keys', accel),
   pasteText: (text) => ipcRenderer.invoke('desk:paste-text', text),
   onRingRelease: (fn) => ipcRenderer.on('desk:ring-release', () => fn()),
+  onRingEscape: (fn) => ipcRenderer.on('desk:ring-escape', () => fn()),
   pickFolder: () => ipcRenderer.invoke('desk:pick-folder'),
   pickFile: () => ipcRenderer.invoke('desk:pick-file'),
   pathForFile: (file) => webUtils.getPathForFile(file),
