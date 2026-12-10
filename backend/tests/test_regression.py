@@ -132,6 +132,50 @@ class Regression(unittest.TestCase):
         res = retrieval.search(t["query"], top_k=t["top_k"])
         self.assertTrue(any(h["_rec"]["kind"] == "rule" for h in res["hits"]))
 
+    def test_outbound_gates_hide_known_names(self):
+        """밖으로 나가는 문(판정·묻기·공유 요약·MCP·MCP 설정)에 아는 실명이 없어야 한다."""
+        import mcp_server
+        masker.mask("이번 일정은 누리솔 쪽 검수가 당겨져서 마감을 옮겼어요.")
+        vault.add_rule("외부 공유는 박준호 님 확인 뒤에 한다.")
+        r2t = json.loads((Path(TMP) / "private" / "mapping.json").read_text(encoding="utf-8"))["r2t"]
+        reals = [k.split(":", 1)[1] for k in r2t]
+        self.assertIn("김민지", reals)
+
+        def leaks(text):
+            return [r for r in reals if r and r in (text or "")]
+
+        sent = []
+
+        def fake_post(self_, body):
+            sent.append(json.dumps(body, ensure_ascii=False))
+            content = ('{"verdict":"CONFLICT","sentence_id":"S1","evidence_id":null,"quote":null}'
+                       if body.get("response_format") else "인물_A 매니저에게 냅니다[1].")
+            return {"choices": [{"message": {"content": content}}], "usage": {"total_tokens": 1}}
+
+        saved = config.load_settings()
+        os.environ["QWEN_API_KEY"] = "sk-test"
+        config.save_settings({"qwen_base_url": "http://127.0.0.1:9/v1"})
+        REAL_CALLER._post = fake_post
+        try:
+            judge.check("보고서 제출 담당자는 김민지 매니저다. 고객사 박준호 님(010-2345-6789)께 전달하세요.", "claims")
+            judge.ask("김민지 매니저에게 보고서를 어떻게 내나요?")
+        finally:
+            del REAL_CALLER._post
+            os.environ.pop("QWEN_API_KEY", None)
+            config.save_settings({"qwen_base_url": saved.get("qwen_base_url") or ""})
+        self.assertTrue(sent)
+        for body in sent:
+            self.assertEqual(leaks(body), [])
+        s = share.summary()
+        self.assertEqual(leaks(s["text"]), [])
+        self.assertIn("인물_", s["text"])
+        out = mcp_server.call("search_latest", {"query": "보고서 제출 담당자 김민지", "top_k": 5})
+        out += mcp_server.call("list_documents", {})
+        for n in mcp_server.call("list_documents", {}).splitlines():
+            out += mcp_server.call("read_document", {"name": n})
+        self.assertEqual(leaks(out), [])
+        self.assertEqual(share.mcp_config()["engine"], "builtin")
+
     def test_share_summary_is_safe(self):
         t = TD["test_share_summary_is_safe"]["expect"]
         s = share.summary()
