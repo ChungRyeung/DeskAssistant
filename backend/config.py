@@ -70,6 +70,17 @@ _ENV_OVERRIDES = (
     ("RETRIEVAL_BACKEND", "retrieval_backend"),
 )
 
+# 설정 키 → 그 값을 정하는 환경변수 (기본값이든 덮어쓰기든)
+_ENV_KEY = {
+    "retrieval_backend": "RETRIEVAL_BACKEND",
+    "autorag_cmd": "AUTORAG_CMD",
+    "autorag_mcp_cmd": "AUTORAG_MCP_CMD",
+    "post_cut_mode": "AUTORAG_POST_CUT",
+    "qwen_base_url": "QWEN_BASE_URL",
+    "qwen_model": "QWEN_MODEL",
+    "komask_path": "KOMASK_PATH",
+}
+
 _lock = threading.RLock()
 
 
@@ -98,13 +109,33 @@ def load_settings():
 
 
 def save_settings(patch):
+    """사용자가 바꾼 값만 파일에 남긴다.
+
+    기본값과 환경변수 값은 파일에 쓰지 않는다. 그래야 나중에 환경변수를
+    바꾸거나 지웠을 때 그 값이 그대로 반영된다.
+    """
     with _lock:
-        cur = load_settings()
-        _merge_one_level(cur, copy.deepcopy(patch or {}))
+        stored = read_json(SETTINGS_FILE, {})
+        if not isinstance(stored, dict):
+            stored = {}
+        patch = copy.deepcopy(patch or {})
+        effective = load_settings()
+        for k, v in patch.items():
+            # 화면이 설정 전체를 돌려보내도, 환경변수에서 온 값을 그대로
+            # 돌려준 것이면 파일에 굳히지 않는다.
+            env = _ENV_KEY.get(k)
+            if env and os.environ.get(env) and k not in stored and v == effective.get(k):
+                continue
+            if isinstance(v, dict) and isinstance(DEFAULT_SETTINGS.get(k), dict):
+                cur = stored.get(k) if isinstance(stored.get(k), dict) else {}
+                cur.update(v)
+                stored[k] = cur
+            else:
+                stored[k] = v
         SETTINGS_FILE.write_text(
-            json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8"
+            json.dumps(stored, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        return cur
+        return load_settings()
 
 
 def qwen_api_key():
