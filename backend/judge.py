@@ -169,6 +169,9 @@ class QwenCaller:
         if not REASONING_MODEL.match(self.model):
             body["temperature"] = 0
             body["seed"] = 42
+        if self.model.lower().startswith("qwen3"):
+            # 생각 모드를 켜 두면 판정 한 번에 30~70초가 걸려 시간 초과가 난다
+            body["enable_thinking"] = False
         mode = self.mode
         if json_mode:
             body["response_format"] = self._format(mode)
