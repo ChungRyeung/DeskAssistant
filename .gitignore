@@ -1,5 +1,13 @@
+node_modules/
+.venv/
+wheels/
+__pycache__/
+*.pyc
+.DS_Store
+# 개인 데이터는 절대 올리지 않음
+DeskAssistant-data/
+*.key
+.env
 
 # 마스킹 모델 가중치는 커밋하지 않는다 (scripts/download_model 로 받는다)
 /models/
-.env
-__pycache__/
