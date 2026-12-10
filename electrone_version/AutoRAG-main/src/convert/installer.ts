@@ -1,0 +1,227 @@
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { resolveAutoRAGHome } from "../config/home.ts";
+import { spawnProcess } from "../minsync/process.ts";
+import { FileeCliError, type FileeCliOptions, resolveFileeExecutable } from "./cli.ts";
+
+export const FILEE_CLI_VERSION = "2.5.0-1";
+
+export interface FileeCliAsset {
+	readonly name: string;
+	readonly url: string;
+	readonly sha256: string;
+}
+
+const RELEASE_BASE = `https://github.com/NomaDamas/filee-cli/releases/download/v${FILEE_CLI_VERSION}`;
+
+function asset(suffix: string, sha256: string): FileeCliAsset {
+	const name = `filee-cli-${FILEE_CLI_VERSION}-${suffix}`;
+	return { name, url: `${RELEASE_BASE}/${name}`, sha256 };
+}
+
+export const FILEE_CLI_ASSETS: Readonly<Record<string, FileeCliAsset>> = {
+	"darwin-arm64": asset("osx-arm64.tar.gz", "822fe13e88a3fd0ea1f6306c30d4aa79462a0c54ed5c6a69cb9077ea9ea9ad4d"),
+	"darwin-x64": asset("osx-x64.tar.gz", "deb33ebebae9d8b42b422098ad8d04a86ad3acda41043b6969b70bd2901336ba"),
+	"linux-arm64": asset("linux-arm64.tar.gz", "f5520ab8dc39b80c8c464d9f8519aebb3090edffbe21009fb681a8be683e6b08"),
+	"linux-x64": asset("linux-x64.tar.gz", "8bb8220be2a9e206560659491d486f4680d2ddf2e384ce35d1fe542d4f541a9a"),
+	"win32-x64": asset("win-x64.zip", "40cd534f07f5b68e9671927fbef791de87374307013a6d3ca88b93a68f362336"),
+};
+
+export class FileeInstallError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "FileeInstallError";
+	}
+}
+
+export function selectFileeAsset(
+	platform: NodeJS.Platform,
+	arch: NodeJS.Architecture,
+	assets: Readonly<Record<string, FileeCliAsset>> = FILEE_CLI_ASSETS,
+): FileeCliAsset {
+	const found = assets[`${platform}-${arch}`];
+	if (found === undefined) throw new FileeInstallError(`Unsupported filee-cli platform: ${platform}/${arch}`);
+	return found;
+}
+
+export function fileeBinaryName(platform: NodeJS.Platform = process.platform): string {
+	return platform === "win32" ? "filee-cli.exe" : "filee-cli";
+}
+
+export interface EnsureFileeBinaryOptions {
+	readonly home?: string;
+	readonly platform?: NodeJS.Platform;
+	readonly arch?: NodeJS.Architecture;
+	readonly assets?: Readonly<Record<string, FileeCliAsset>>;
+	readonly download?: (url: string, destination: string) => Promise<void>;
+	readonly extract?: (archive: string, directory: string) => Promise<void>;
+}
+
+export interface InstalledFileeBinary {
+	readonly binaryPath: string;
+	readonly source: "installed" | "cached";
+}
+
+const inFlight = new Map<string, Promise<InstalledFileeBinary>>();
+
+export function ensureFileeBinary(options: EnsureFileeBinaryOptions = {}): Promise<InstalledFileeBinary> {
+	const home = options.home ?? resolveAutoRAGHome();
+	const platform = options.platform ?? process.platform;
+	const key = `${home}\0${platform}`;
+	const running = inFlight.get(key);
+	if (running !== undefined) return running;
+	const started = install(home, options).finally(() => inFlight.delete(key));
+	inFlight.set(key, started);
+	return started;
+}
+
+async function install(home: string, options: EnsureFileeBinaryOptions): Promise<InstalledFileeBinary> {
+	const platform = options.platform ?? process.platform;
+	const arch = options.arch ?? process.arch;
+	const root = join(home, "tools", "filee-cli");
+	const target = join(root, FILEE_CLI_VERSION);
+	const binaryPath = join(target, fileeBinaryName(platform));
+	if (existsSync(binaryPath)) return { binaryPath, source: "cached" };
+
+	const pinned = selectFileeAsset(platform, arch, options.assets);
+	if (process.env.NODE_ENV === "test" && options.download === undefined) {
+		throw new FileeInstallError("filee-cli download is disabled in the test runtime.");
+	}
+	mkdirSync(root, { recursive: true });
+	const stage = await mkdtemp(join(root, ".install-"));
+	try {
+		const archive = join(stage, pinned.name);
+		await (options.download ?? downloadFile)(pinned.url, archive);
+		await verifySha256(archive, pinned.sha256, pinned.name);
+		const unpacked = join(stage, "unpacked");
+		mkdirSync(unpacked);
+		await (options.extract ?? extractArchive)(archive, unpacked);
+		const folder = findFolderWith(unpacked, fileeBinaryName(platform));
+		if (folder === undefined) {
+			throw new FileeInstallError(`${pinned.name} did not contain ${fileeBinaryName(platform)}.`);
+		}
+		try {
+			renameSync(folder, target);
+		} catch (error) {
+			if (existsSync(binaryPath)) return { binaryPath, source: "cached" };
+			throw new FileeInstallError(`Could not place filee-cli at ${target}: ${(error as Error).message}`);
+		}
+		return { binaryPath, source: "installed" };
+	} finally {
+		rmSync(stage, { recursive: true, force: true });
+	}
+}
+
+async function downloadFile(url: string, destination: string): Promise<void> {
+	const response = await fetch(url, { headers: { "User-Agent": "AutoRAG-filee-cli" }, redirect: "follow" });
+	if (!response.ok || response.body === null) {
+		throw new FileeInstallError(`filee-cli download failed with HTTP ${response.status}: ${url}`);
+	}
+	await pipeline(Readable.fromWeb(response.body as never), createWriteStream(destination));
+}
+
+async function verifySha256(path: string, expected: string, name: string): Promise<void> {
+	const hash = createHash("sha256");
+	await pipeline(createReadStream(path), hash);
+	const actual = hash.digest("hex");
+	if (actual !== expected) {
+		throw new FileeInstallError(`${name} sha256 mismatch: expected ${expected}, got ${actual}`);
+	}
+}
+
+async function extractArchive(archive: string, directory: string): Promise<void> {
+	const result = await spawnProcess("tar", ["-xf", archive, "-C", directory], directory);
+	if (!result.ok) throw new FileeInstallError(result.stderr || `Could not extract ${archive}`);
+}
+
+function findFolderWith(directory: string, binary: string): string | undefined {
+	if (existsSync(join(directory, binary))) return directory;
+	for (const entry of readdirSync(directory, { withFileTypes: true })) {
+		if (entry.isDirectory() && existsSync(join(directory, entry.name, binary))) return join(directory, entry.name);
+	}
+	return undefined;
+}
+
+export interface ResolveFileeBinaryOptions {
+	readonly home?: string;
+	readonly executable?: string;
+	readonly env?: NodeJS.ProcessEnv;
+	readonly autoInstall?: boolean;
+	readonly installer?: Omit<EnsureFileeBinaryOptions, "home">;
+}
+
+export interface ResolvedFileeBinary {
+	readonly path: string;
+	readonly source: "configured" | "path" | "installed" | "cached";
+}
+
+export async function resolveFileeBinary(options: ResolveFileeBinaryOptions = {}): Promise<ResolvedFileeBinary> {
+	if (options.executable !== undefined) {
+		if (!existsSync(options.executable)) {
+			throw new FileeCliError(`filee.binaryPath does not exist: ${options.executable}`);
+		}
+		return { path: options.executable, source: "configured" };
+	}
+	const onPath = resolveFileeExecutable(options.env ?? process.env);
+	if (onPath !== undefined) return { path: onPath, source: "path" };
+	const home = options.home ?? resolveAutoRAGHome(options.env ?? process.env);
+	const cached = join(
+		home,
+		"tools",
+		"filee-cli",
+		FILEE_CLI_VERSION,
+		fileeBinaryName(options.installer?.platform ?? process.platform),
+	);
+	if (existsSync(cached)) return { path: cached, source: "cached" };
+	if (options.autoInstall === false) {
+		throw new FileeCliError(
+			"filee-cli is not installed. Install it (brew install NomaDamas/filee-cli/filee-cli, or a release from https://github.com/NomaDamas/filee-cli/releases) or set filee.autoInstall to true in config.json.",
+		);
+	}
+	try {
+		const installed = await ensureFileeBinary({ ...options.installer, home });
+		return { path: installed.binaryPath, source: installed.source };
+	} catch (error) {
+		throw new FileeCliError(
+			`Could not install filee-cli automatically: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+}
+
+export async function resolveFileeOptions(
+	options: FileeCliOptions,
+	deps: Pick<ResolveFileeBinaryOptions, "home" | "env" | "installer"> = {},
+): Promise<FileeCliOptions> {
+	if (options.run !== undefined) return options;
+	const resolved = await resolveFileeBinary({
+		...deps,
+		...(options.executable !== undefined ? { executable: options.executable } : {}),
+		...(options.autoInstall !== undefined ? { autoInstall: options.autoInstall } : {}),
+	});
+	return { ...options, executable: resolved.path };
+}
+
+export type WarmFileeOutcome =
+	| { readonly state: ResolvedFileeBinary["source"]; readonly path: string }
+	| { readonly state: "skipped" }
+	| { readonly state: "failed"; readonly reason: string };
+
+export async function warmFileeBinary(
+	options: FileeCliOptions | false,
+	deps: Pick<ResolveFileeBinaryOptions, "home" | "env" | "installer"> = {},
+): Promise<WarmFileeOutcome> {
+	if (options === false || options.autoInstall === false || options.run !== undefined) return { state: "skipped" };
+	try {
+		const resolved = await resolveFileeBinary({
+			...deps,
+			...(options.executable !== undefined ? { executable: options.executable } : {}),
+		});
+		return { state: resolved.source, path: resolved.path };
+	} catch (error) {
+		return { state: "failed", reason: error instanceof Error ? error.message : String(error) };
+	}
+}

@@ -1,0 +1,6 @@
+# 마스킹 모델(mask_model, ONNX int8) 실행용. 없으면 정형 규칙만으로 가린다.
+numpy>=2.0
+onnxruntime>=1.20
+tokenizers>=0.20
+# PDF 글자 뽑기 (선택)
+pypdf>=4.0

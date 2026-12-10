@@ -6,3 +6,4 @@
 mask_model/model_onnx/*.onnx filter=lfs diff=lfs merge=lfs -text
 mask_model/model_onnx/*.json -text
 mask_model/model_onnx/SHA256SUMS -text
+electrone_version/AutoRAG-main/**/data_level0.bin filter=lfs diff=lfs merge=lfs -text
