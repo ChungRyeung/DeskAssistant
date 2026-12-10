@@ -42,7 +42,7 @@ class ModelMasker(Masker):
         d = config.onnx_dir            # 가중치, 토크나이저, config, thresholds
         weights = d / WEIGHTS
         if not weights.is_file():
-            raise FileNotFoundError(f"모델 파일이 없습니다: {weights} (scripts/download_model 실행)")
+            raise FileNotFoundError(f"모델 파일이 없습니다: {weights} (git lfs pull)")
         if weights.stat().st_size < 1_000_000:
             raise RuntimeError(f"모델 파일이 Git LFS 포인터입니다: {weights} (git lfs pull)")
 

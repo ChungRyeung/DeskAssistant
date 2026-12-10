@@ -12,7 +12,7 @@ git lfs pull      # 저장소의 mask_model/ 모델(약 150MB)을 받는다
 ```
 
 - `models/mask_model/` 에 모델이 있으면 그것을 쓰고, 없으면 저장소의 `mask_model/` 을 쓴다.
-- 저장소 밖에서 받으려면 `scripts/download_model.ps1` (Windows) / `scripts/download_model.sh`. `models/` 는 커밋하지 않는다.
+- 다른 곳에 둔 모델을 쓰려면 `MASK_MODEL_DIR` 로 가리킨다. `models/` 는 커밋하지 않는다.
 - Git LFS 가 필요하다: `winget install GitHub.GitLFS` / `brew install git-lfs` / `apt install git-lfs`
 
 ## 설정 (환경변수)
@@ -76,4 +76,4 @@ python -m unittest discover -s backend/tests -p "test_masking*.py" -v
 
 ## 모델 출처
 
-`github.com/ChungRyeung/personal` 의 `mask_model` (태그 `mask-s5`). 바탕 모델 `skt/A.X-Encoder-base` (Apache-2.0), 학습 데이터 KDPII (CC BY 4.0), KLUE-NER (CC BY-SA 4.0). 대회 전에 만든 모델이다.
+저장소의 `mask_model/` (Git LFS). 바탕 모델 `skt/A.X-Encoder-base` (Apache-2.0), 학습 데이터 KDPII (CC BY 4.0), KLUE-NER (CC BY-SA 4.0). 대회 전에 만든 모델이다.

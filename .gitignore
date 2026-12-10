@@ -16,5 +16,5 @@ DeskAssistant-data/
 !/eval/**/*.md
 !/backend/masking/README.md
 
-# 마스킹 모델 가중치는 커밋하지 않는다 (scripts/download_model 로 받는다)
+# 저장소 밖에서 따로 받은 마스킹 모델을 두는 자리. 커밋하지 않는다
 /models/

@@ -101,7 +101,7 @@ class FallbackTest(unittest.TestCase):
             self.assertNotIn(secret, repr(session))
 
 
-@unittest.skipUnless(HAS_MODEL, "모델이 없거나 꺼져 있음 (scripts/download_model 실행)")
+@unittest.skipUnless(HAS_MODEL, "모델이 없거나 꺼져 있음 (git lfs pull)")
 class ModelTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
