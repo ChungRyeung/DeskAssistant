@@ -74,6 +74,15 @@ def _run(args, timeout=180):
     if not head:
         return 127, None, "autorag CLI 없음"
     env = {**os.environ, "AUTORAG_CONFIG": str(CFG)}
+    if os.name == "nt":
+        # AutoRAG 는 보조 프로그램을 풀 때 PATH 의 첫 tar 를 쓴다. Git 의 tar 는 C: 경로를
+        # 원격 주소로 읽어 실패하므로 Windows 기본 tar 가 먼저 오게 한다
+        sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+        env["PATH"] = sys32 + os.pathsep + env.get("PATH", "")
+    # 데이터 폴더 .autorag/bin 에 둔 보조 프로그램(minsync)을 먼저 찾게 한다
+    local_bin = config.AUTORAG_DIR / "bin"
+    if local_bin.is_dir():
+        env["PATH"] = str(local_bin) + os.pathsep + env["PATH"]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     try:
         p = subprocess.run([*head, *args], capture_output=True, timeout=timeout, env=env,
