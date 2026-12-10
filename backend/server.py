@@ -50,7 +50,142 @@ def status():
         "data_dir": str(config.DATA_DIR),
         "activity": acts,
         "uptime": int(time.time() - STARTED),
+        "jobs": jobs_status(),
     }
+
+
+# ── 백그라운드 작업 ─────────────────────────────────────
+JOBS_DIR = config.PRIVATE / "jobs"
+JOBS_KEEP = 30
+JOBS = {}                 # 진행 중인 작업 (메모리)
+_jobs_lock = threading.Lock()
+PUBLIC = ("id", "kind", "status", "step", "progress", "created", "finished", "title",
+          "summary", "error", "seen", "origin")
+
+
+class JobCancelled(BaseException):
+    pass
+
+
+def _job_public(j):
+    return {k: j.get(k) for k in PUBLIC}
+
+
+def _job_file(job_id):
+    if not job_id or not all(c.isalnum() or c in "-_" for c in job_id):
+        return None
+    return JOBS_DIR / f"{job_id}.json"
+
+
+def _job_save(j):
+    JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    config.write_json(_job_file(j["id"]), j)
+    old = sorted(JOBS_DIR.glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True)[JOBS_KEEP:]
+    for f in old:
+        try:
+            f.unlink()
+        except OSError:
+            pass
+
+
+def _job_get(job_id):
+    with _jobs_lock:
+        if job_id in JOBS:
+            return JOBS[job_id]
+    f = _job_file(job_id)
+    return config.read_json(f, None) if f and f.is_file() else None
+
+
+def _job_run(j, mode):
+    def progress(step, info):
+        if j.get("_cancel"):
+            raise JobCancelled()
+        j["step"] = step
+        j["progress"] = info
+    end = {}
+    try:
+        res = judge.check(j["draft"], mode, progress=progress)
+        if j.get("_cancel"):
+            raise JobCancelled()
+        end = dict(status="done", step="done", result=res, summary=res.get("summary") or {})
+    except JobCancelled:
+        end = dict(status="cancelled", step="cancelled")
+    except Exception as e:
+        traceback.print_exc()
+        end = dict(status="error", step="error", error=f"{type(e).__name__}: {e}")
+    # 파일에 먼저 적고 나서 끝난 상태를 보이게 한다(조회와 저장이 엇갈리지 않게)
+    done = {k: v for k, v in j.items() if k != "_cancel"}
+    done.update(end, finished=time.time())
+    _job_save(done)
+    with _jobs_lock:
+        j.update(done)
+        j.pop("_cancel", None)
+        JOBS.pop(j["id"], None)
+
+
+def job_start(body):
+    if (body.get("kind") or "check") != "check":
+        raise ValueError("지원하지 않는 작업이에요")
+    draft = body.get("draft") or ""
+    if not draft.strip():
+        raise ValueError("검사할 글이 비어 있어요")
+    mode = body.get("mode") or config.load_settings().get("judge_mode") or "claims"
+    j = {"id": f"J{int(time.time() * 1000)}-{secrets.token_hex(3)}", "kind": "check",
+         "status": "running", "step": "queued", "progress": {}, "created": time.time(),
+         "finished": None, "title": draft.strip().splitlines()[0][:40], "summary": None,
+         "error": None, "seen": False, "origin": body.get("origin") or "dashboard",
+         "draft": draft, "result": None}
+    with _jobs_lock:
+        JOBS[j["id"]] = j
+    threading.Thread(target=_job_run, args=(j, mode), daemon=True).start()
+    return _job_public(j)
+
+
+def job_list(limit=20):
+    with _jobs_lock:
+        items = {k: _job_public(v) for k, v in JOBS.items()}
+    if JOBS_DIR.is_dir():
+        for f in JOBS_DIR.glob("*.json"):
+            j = config.read_json(f, None)
+            if j and j.get("id") not in items:
+                items[j["id"]] = _job_public(j)
+    return sorted(items.values(), key=lambda x: x.get("created") or 0, reverse=True)[:limit]
+
+
+def job_detail(job_id):
+    j = _job_get(job_id)
+    if not j:
+        raise LookupError(job_id)
+    return {**_job_public(j), "result": j.get("result"), "draft": j.get("draft")}
+
+
+def job_action(job_id, action):
+    j = _job_get(job_id)
+    if not j:
+        raise LookupError(job_id)
+    if action == "cancel":
+        if j["status"] == "running":
+            j["_cancel"] = True
+        return _job_public(j)
+    if action == "seen":
+        j["seen"] = True
+        if j["status"] != "running":
+            _job_save(j)
+        return _job_public(j)
+    if action == "delete":
+        if j["status"] == "running":
+            raise ValueError("검사 중인 작업은 먼저 멈춰 주세요")
+        f = _job_file(job_id)
+        if f and f.is_file():
+            f.unlink()
+        return {"ok": True}
+    raise LookupError(action)
+
+
+def jobs_status():
+    lst = job_list(JOBS_KEEP + len(JOBS))
+    return {"running": sum(j["status"] == "running" for j in lst),
+            "unseen": sum(j["status"] != "running" and not j.get("seen") for j in lst)}
 
 
 # ── 라우트 ──────────────────────────────────────────────
@@ -115,6 +250,17 @@ def route(method, path, q, body):
         return {"ok": True}
     if p == "/api/status":
         return status()
+    if p == "/api/jobs":
+        if post:
+            return job_start(body)
+        return job_list(int(_q1(q, "limit", 20)))
+    if p.startswith("/api/jobs/"):
+        parts = p.split("/")[3:]
+        if len(parts) == 1 and not post:
+            return job_detail(parts[0])
+        if len(parts) == 2 and post:
+            return job_action(parts[0], parts[1])
+        raise LookupError(path)
     if post and p == "/api/check":
         out = judge.check(body.get("draft", ""), body.get("mode", "claims"))
         out["session_id"] = body.get("session_id")
