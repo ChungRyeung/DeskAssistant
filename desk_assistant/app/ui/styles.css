@@ -1,0 +1,146 @@
+/* DeskAssistant 화면 공통 스타일 */
+@font-face {
+  font-family: "Pretendard";
+  src: url("fonts/PretendardVariable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --bg: #F4F5F7;
+  --card: #FFFFFF;
+  --line: #E5E7EB;
+  --line-2: #EEF0F3;
+  --ink: #111827;
+  --ink-2: #374151;
+  --sub: #6B7280;
+  --muted: #9CA3AF;
+  --blue: #2747D8;
+  --blue-weak: #EEF2FF;
+  --blue-ink: #1E3A8A;
+  --red: #B42318;
+  --red-weak: #FDECEC;
+  --amber: #9A4A06;
+  --amber-weak: #FEF3E2;
+  --green: #157F3B;
+  --green-weak: #E8F5EC;
+  --gray-weak: #F3F4F6;
+  --radius: 14px;
+  --font: "Pretendard", "IBM Plex Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 14px/1.55 var(--font); color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: var(--blue); text-decoration: none; }
+.mono { font-family: var(--mono); }
+.sub { color: var(--sub); }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.hidden { display: none !important; }
+.row { display: flex; align-items: center; gap: 8px; }
+.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+svg.i.sm { width: 14px; height: 14px; }
+svg.i.lg { width: 22px; height: 22px; }
+
+/* ───── 버튼·입력 ───── */
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font-weight: 500; white-space: nowrap; }
+.btn:hover { background: #F9FAFB; }
+.btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600; }
+.btn.primary:hover { background: #2140C4; }
+.btn.ghost { border-color: transparent; background: transparent; }
+.btn.sm { height: 30px; padding: 0 10px; font-size: 13px; border-radius: 8px; }
+.btn:disabled { opacity: .5; cursor: default; }
+.input, textarea.input, select.input { width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; background: #fff; outline: none; }
+.input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(39, 71, 216, .12); }
+label.field { display: block; margin-bottom: 14px; }
+label.field > span { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+label.field > small { display: block; color: var(--sub); font-size: 12px; margin-top: 4px; }
+
+/* ───── 칩·배지 ─────
+   색은 판정 종류(.tag)와 경고(amber)·오류(red)에만 쓴다. 나머지는 회색 하나 */
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 999px; background: var(--gray-weak); color: var(--ink-2); font-size: 12.5px; white-space: nowrap; }
+.chip.amber { background: var(--amber-weak); color: var(--amber); }
+.chip.red { background: var(--red-weak); color: var(--red); }
+.tok { display: inline-block; padding: 0 5px; border-radius: 5px; background: #ECEEF2; color: var(--ink-2); font-family: var(--mono); font-size: .92em; line-height: 1.5; }
+.real { border-bottom: 1.5px dotted var(--muted); }
+.warn-text { color: var(--amber); }
+.bad-text { color: var(--red); }
+
+/* 엔진 줄 (AutoRAG Agent → 마스킹 모델 → Qwen API): 모든 화면이 이 모양 하나.
+   파란색은 지금 도는 엔진에만 쓴다 */
+.engines { display: flex; align-items: stretch; gap: 6px; }
+.eng { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: #fff; transition: border-color .2s, box-shadow .2s; }
+.eng-ic { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex: none; background: var(--gray-weak); color: var(--ink-2); }
+.eng-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
+.eng-t b { font-size: 13.5px; color: var(--ink); }
+.eng-t small { font-size: 12px; color: var(--sub); }
+.eng-arrow { display: grid; place-items: center; color: var(--muted); }
+.eng.run { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(39, 71, 216, .12); }
+.eng.run .eng-ic { background: var(--blue-weak); }
+.eng.run .eng-t b, .eng.run .eng-t small { color: var(--blue); }
+.eng.wait { opacity: .5; }
+.eng.warn .eng-t small { color: var(--amber); }
+.eng.bad .eng-t small { color: var(--red); }
+/* 링 카드처럼 좁은 곳: 위에서 아래로 세 줄 (순서 그대로) */
+.engines.compact { flex-direction: column; gap: 4px; }
+.engines.compact .eng-arrow { display: none; }
+.engines.compact .eng { padding: 6px 10px; gap: 9px; border-radius: 10px; }
+.engines.compact .eng-ic { width: 24px; height: 24px; border-radius: 7px; }
+.engines.compact .eng-t { flex-direction: row; align-items: baseline; gap: 10px; }
+.engines.compact .eng-t b { font-size: 12.5px; width: 104px; flex: none; white-space: nowrap; }
+.engines.compact .eng-t small { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.eng-ic .spinner { width: 14px; height: 14px; }
+
+.fact { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.fact svg { color: var(--sub); }
+.fact.warn, .fact.warn svg { color: var(--amber); }
+.fact.bad, .fact.bad svg { color: var(--red); }
+
+/* 실명 → 가명 짝: 메인·링이 같은 모양 */
+.pairs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; color: var(--ink-2); }
+.pairs > svg { color: var(--sub); }
+.pair { display: inline-flex; align-items: center; gap: 4px; }
+.pair svg { color: var(--muted); }
+.tag { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 6px; font-size: 12.5px; font-weight: 700; color: #fff; white-space: nowrap; }
+.tag.conflict { background: var(--red); }
+.tag.outdated { background: #A15C07; }
+.tag.normal { background: var(--green); }
+.tag.noev { background: #4B5563; }
+.tag.blocked { background: #111827; }
+.badge { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: #D92D20; color: #fff; font-size: 11.5px; font-weight: 700; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: #fff; font-size: 13px; color: var(--ink-2); }
+.pill svg { color: var(--sub); }
+.pill.warn { border-color: #F5D9A8; background: #FFF8EC; color: var(--amber); }
+
+/* ───── 카드 ───── */
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.card-pad { padding: 18px 20px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line-2); }
+.card-head h3 { margin: 0; font-size: 15px; }
+.empty { padding: 36px 20px; text-align: center; color: var(--sub); }
+.toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 13.5px; z-index: 50; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid #C7D2FE; border-top-color: var(--blue); animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ───── 결과 카드 (메인 창·링 공통) ───── */
+.item { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 20px; }
+.item.dashed { border-style: dashed; background: #FCFCFD; }
+.item header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.item h4 { margin: 0; font-size: 16px; }
+.item .claim { font-size: 13px; margin-bottom: 10px; }
+.item .why { margin: 0 0 10px; color: var(--ink-2); }
+.change { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 12px; }
+.change s { color: var(--muted); }
+.www { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-bottom: 12px; font-size: 13.5px; }
+.www span { display: block; color: var(--sub); font-size: 12.5px; margin-bottom: 2px; }
+.quote { background: #F6F7F9; border-radius: 10px; padding: 10px 14px; font-size: 13.5px; }
+.quote > div { margin-bottom: 6px; }
+.src { display: inline-flex; align-items: center; gap: 4px; border: 0; padding: 0; background: transparent; color: var(--blue); font-size: 12.5px; text-align: left; }
+.src:hover { text-decoration: underline; }
+.note { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; background: var(--amber-weak); color: var(--amber); }
