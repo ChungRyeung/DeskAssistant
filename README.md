@@ -67,8 +67,8 @@ AutoRAG(`@autorag/librarian`) = **기본 검색 경로**. 아래 코드는 모�
 | 색인 갱신 | 문서·규칙 추가 후 자동 재색인 | `retrieval.py` `on_vault_change()` |
 | 상주 검색 | 라이브러리·색인을 한 번만 적재한 node 프로세스로 검색(`createAutoRAGLite().retrieve`). 검색마다 CLI 재실행 없음 | `autorag_daemon.mjs`, `retrieval.py` `_Resident` |
 | **초안 검사** | 초안을 문장 단위로 분할 → 문장별 AutoRAG 최신 기준 검색 → Qwen 판정 | `judge.py` `check()` → `judge_search()` |
-| **관련 문서 찾기** | 선택한 글과 관련된 내 문서 제시 | `judge.py` `related()` |
-| **파일 관리자에 묻기** | 질문 → AutoRAG 검색 → 조각 마스킹 → Qwen이 근거 번호 붙여 답변 | `judge.py` `ask()` |
+| **관련 문서 찾기** | 선택한 글과 관련된 내 문서 제시 | `answer.py` `related()` |
+| **파일 관리자에 묻기** | 질문 → AutoRAG 검색 → 조각 마스킹 → Qwen이 근거 번호 붙여 답변 | `answer.py` `ask()` |
 
 **대체 경로**
 - 상주 프로세스 무응답 → AutoRAG CLI(`autorag lite retrieve`)로 재검색

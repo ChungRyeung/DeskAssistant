@@ -1,4 +1,4 @@
-// DeskAssistant 메인 프로세스 (electrone_version)
+// DeskAssistant 메인 프로세스
 // 흐름: 앱 > 검열 > Qwen. 내 PC 안에서는 원문을 쓰고, Qwen·외부 AI로 나가는 글만 보내기 직전에 가린다.
 // 1) 내 PC 안의 Python 서버(backend/server.py)를 띄우고, 이번 실행에서만 쓰는 토큰으로만 부른다
 // 2) 전역 단축키로 지금 고른 글을 가져와 커서 옆에 액션 링을 띄운다
