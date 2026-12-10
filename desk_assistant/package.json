@@ -1,0 +1,22 @@
+{
+  "name": "deskassistant",
+  "version": "0.1.0",
+  "description": "AI에게 보내는 글의 개인정보를 내 PC에서 먼저 가리고, AutoRAG로 찾은 최신 기준과 대조하는 데스크톱 비서",
+  "main": "app/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "seed": "electron . --seed"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1"
+  },
+  "overrides": {
+    "extract-zip": {
+      "yauzl": "3.4.0"
+    }
+  },
+  "optionalDependencies": {
+    "@autorag/librarian": "2.17.0"
+  }
+}

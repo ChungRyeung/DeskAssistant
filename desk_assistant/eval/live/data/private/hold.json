@@ -1,0 +1,145 @@
+[
+  {
+    "id": "7cfc220a",
+    "text": "한결 AX 챌린지",
+    "kind": "ORG",
+    "reason": "사람 이름인지 회사 이름인지 애매해요",
+    "token": "보류_8",
+    "context": "…AI 개발,2026-10-12,이력서·자기소개서\n11,한결 AX 챌린지,AX 기획,2026-11-04,기획안·포트폴리오 PD…",
+    "context_offset": [
+      31,
+      9
+    ],
+    "source": "지원 현황",
+    "source_label": "지원 현황.csv",
+    "probs": [
+      {
+        "label": "회사 이름",
+        "kind": "ORG",
+        "p": 100
+      }
+    ],
+    "created": 1796831547.6132593,
+    "status": "open"
+  },
+  {
+    "id": "b8426cc6",
+    "text": "세움보안",
+    "kind": "ORG",
+    "reason": "사람 이름인지 회사 이름인지 애매해요",
+    "token": "보류_7",
+    "context": "…\n- \"굶더라도 1년은 버텨 보자\" 문장은 모아에듀와 세움보안에서 그 문장만 고쳤다.",
+    "context_offset": [
+      31,
+      4
+    ],
+    "source": "채용박람회 지원서 다섯 벌 메모",
+    "source_label": "지원서 다섯 벌 메모.md",
+    "probs": [
+      {
+        "label": "회사 이름",
+        "kind": "ORG",
+        "p": 100
+      }
+    ],
+    "created": 1796831547.4202912,
+    "status": "open"
+  },
+  {
+    "id": "4a36b97e",
+    "text": "아카데미",
+    "kind": "ORG",
+    "reason": "사람 이름인지 회사 이름인지 애매해요",
+    "token": "보류_5",
+    "context": "…5-8840,grad@garam.example\n류하은,아카데미 취업지원팀,010-7193-4426,career@ha…",
+    "context_offset": [
+      31,
+      4
+    ],
+    "source": "연락처",
+    "source_label": "연락처.csv",
+    "probs": [
+      {
+        "label": "회사 이름",
+        "kind": "ORG",
+        "p": 100
+      }
+    ],
+    "created": 1796831544.554641,
+    "status": "open"
+  },
+  {
+    "id": "5c9c1599",
+    "text": "3312",
+    "kind": "ADDRESS",
+    "reason": "개인정보인지 확인이 필요해요",
+    "token": "보류_3",
+    "context": "…른 회사에는 낼 수 없습니다.\n\n문의: 장미소 (내선 3312, 010-2675-8840)",
+    "context_offset": [
+      31,
+      4
+    ],
+    "source": "[가람대학교 대학원] 증명서 발급 안내",
+    "source_label": "[가람대학교 대학원] 증명서 발급 안내.eml",
+    "probs": [
+      {
+        "label": "우편번호",
+        "kind": "ADDRESS",
+        "p": 74
+      },
+      {
+        "label": "사람 이름",
+        "kind": "PERSON",
+        "p": 26
+      }
+    ],
+    "created": 1796831544.4238026,
+    "status": "open"
+  },
+  {
+    "id": "5cc147d8",
+    "text": "셀",
+    "kind": "ORG",
+    "reason": "사람 이름인지 회사 이름인지 애매해요",
+    "token": "보류_2",
+    "context": "작성일: 2026-10-06\n\n- 셀케어 프로젝트(배터리 수명 예측 서비스)는 지원서, 이…",
+    "context_offset": [
+      19,
+      1
+    ],
+    "source": "근거 제외 프로젝트",
+    "source_label": "근거 제외 프로젝트.md",
+    "probs": [
+      {
+        "label": "회사 이름",
+        "kind": "ORG",
+        "p": 100
+      }
+    ],
+    "created": 1796831543.875029,
+    "status": "open"
+  },
+  {
+    "id": "4f637dc5",
+    "text": "누리정보통신",
+    "kind": "ORG",
+    "reason": "사람 이름인지 회사 이름인지 애매해요",
+    "token": "보류_1",
+    "context": "…힌다. 이력 소개로 글을 열지 않는다.\n\n변경 이유: 누리정보통신 1차 초안이 통째로 기각돼, 본문은 외부 에이전트로 …",
+    "context_offset": [
+      31,
+      6
+    ],
+    "source": "지원서 작성 규칙",
+    "source_label": "지원서 작성 규칙_개정.md",
+    "probs": [
+      {
+        "label": "회사 이름",
+        "kind": "ORG",
+        "p": 100
+      }
+    ],
+    "created": 1796831543.6837897,
+    "status": "open"
+  }
+]
