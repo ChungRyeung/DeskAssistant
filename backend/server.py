@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 import extract  # noqa: E402
 import files  # noqa: E402
+import answer  # noqa: E402
 import judge  # noqa: E402
 import masker  # noqa: E402
 import retrieval  # noqa: E402
@@ -138,7 +139,7 @@ def _doc_detail(doc_id, masked=False):
         pv = masker.preview_mask(d["body_real"])
         d["body_masked"] = pv["masked"]
         d["masked_pairs"] = [{"token": x["token"], "real": x["real"], "hold": x["hold"]} for x in pv["spans"]]
-    d["history"] = [judge._restore_hist(h) for h in d.get("history") or []]
+    d["history"] = [judge.restore_hist(h) for h in d.get("history") or []]
     rules = [r for r in vault.latest_records() if r.get("kind") == "rule"][:5]
     d["rules"] = [{"text": r.get("text") or "", "date": r.get("date")} for r in rules]
     return d
@@ -199,15 +200,15 @@ def route(method, path, q, body):
                         register_hold=body.get("hold", True))
         return {**m, "check": masker.outbound_check(m["masked"])}
     if post and p == "/api/related":
-        return judge.related(body["text"], int(body.get("top_k", 6)))
+        return answer.related(body["text"], int(body.get("top_k", 6)))
     if post and p == "/api/ask":
-        return judge.ask(body["question"], int(body.get("top_k", 6)))
+        return answer.ask(body["question"], int(body.get("top_k", 6)))
     if post and p == "/api/assist":
-        return judge.assist(body.get("kind"), body.get("text", ""), body.get("option"))
+        return answer.assist(body.get("kind"), body.get("text", ""), body.get("option"))
     if p == "/api/ring/defaults":
         return config.ring_defaults()
     if post and p == "/api/history":
-        rel = judge.related(body.get("text", ""), int(body.get("top_k", 6)))
+        rel = answer.related(body.get("text", ""), int(body.get("top_k", 6)))
         rel["items"] = [it for it in rel["items"] if it.get("has_history")] or rel["items"][:3]
         return rel
     if p == "/api/rules":

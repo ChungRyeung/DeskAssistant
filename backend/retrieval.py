@@ -477,11 +477,6 @@ def search(query, top_k=3, kinds=None):
             "ms": int((time.time() - t0) * 1000)}
 
 
-def record_for_key(key):
-    with _lock:
-        return next((r for r in _records if r["key"] == key), None)
-
-
 def record_for_evidence(evidence_id):
     with _lock:
         return next((r for r in _records if r["evidence_id"] == evidence_id), None)

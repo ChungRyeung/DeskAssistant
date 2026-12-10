@@ -36,45 +36,18 @@ TITLE_GUESS_FMTS = {"Word", "한글", "PDF", "텍스트"}
 
 
 # ── JSON·활동 ───────────────────────────────────────────
-# 카탈로그·이력은 파일이 바뀔 때만 다시 읽는다 (문서가 많으면 읽기만으로 화면이 버벅인다)
-_jcache = {}
-
-
-def _read_cached(path, default):
-    try:
-        st = os.stat(path)
-        sig = (st.st_mtime_ns, st.st_size)
-    except OSError:
-        return default
-    hit = _jcache.get(str(path))
-    if hit and hit[0] == sig:
-        return hit[1]
-    data = config.read_json(path, default)
-    _jcache[str(path)] = (sig, data)
-    return data
-
-
-def _write_cached(path, data):
-    config.write_json(path, data)
-    try:
-        st = os.stat(path)
-        _jcache[str(path)] = ((st.st_mtime_ns, st.st_size), data)
-    except OSError:
-        _jcache.pop(str(path), None)
-
-
 def catalog():
-    cat = _read_cached(CATALOG, {})
+    cat = config.read_json_cached(CATALOG, {})
     return cat if isinstance(cat, dict) else {}
 
 
 def history_db():
-    db = _read_cached(HISTORY_FILE, {})
+    db = config.read_json_cached(HISTORY_FILE, {})
     return db if isinstance(db, dict) else {}
 
 
 def _save_catalog(cat):
-    _write_cached(CATALOG, cat)
+    config.write_json_cached(CATALOG, cat)
 
 
 def log_activity(kind, text, **extra):
@@ -408,7 +381,7 @@ def _rebuild_family(d, cat=None):
         db[doc_id] = entries
     else:
         db.pop(doc_id, None)
-    _write_cached(HISTORY_FILE, db)
+    config.write_json_cached(HISTORY_FILE, db)
 
 
 # ── 넣기 ────────────────────────────────────────────────
@@ -614,7 +587,7 @@ def remove_docs_from(roots, keep_roots=()):
             removed += 1
         if removed:
             _save_catalog(cat)
-            _write_cached(HISTORY_FILE, db)
+            config.write_json_cached(HISTORY_FILE, db)
     if removed:
         _notify()
     return removed

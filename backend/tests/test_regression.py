@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 import config  # noqa: E402,F401
+import answer  # noqa: E402
 import judge  # noqa: E402
 import masker  # noqa: E402
 import retrieval  # noqa: E402
@@ -63,13 +64,13 @@ class FakeCaller:
 
 def _run(case, draft=None, mode=None):
     fake = FakeCaller(case, ready=case != "C05")
-    judge.QwenCaller = lambda *a, **k: fake
+    judge.QwenCaller = answer.QwenCaller = lambda *a, **k: fake
     try:
         if mode is None:
             mode = "single" if case.startswith("C") else "claims"
         return judge.check(Q[case] if draft is None else draft, mode), fake
     finally:
-        judge.QwenCaller = REAL_CALLER
+        judge.QwenCaller = answer.QwenCaller = REAL_CALLER
 
 
 class Regression(unittest.TestCase):

@@ -223,3 +223,34 @@ def write_json(path, data):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     os.replace(tmp, path)
+
+
+# 자주 읽는 큰 JSON(문서 목록·이력·가명표)은 파일이 바뀔 때만 다시 읽는다.
+# 돌려준 객체는 여럿이 같이 쓰므로, 고친 뒤에는 write_json_cached 로 저장한다.
+_json_cache = {}
+
+
+def _sig(path):
+    st = os.stat(path)
+    return st.st_mtime_ns, st.st_size
+
+
+def read_json_cached(path, default):
+    try:
+        sig = _sig(path)
+    except OSError:
+        return default
+    hit = _json_cache.get(str(path))
+    if hit and hit[0] == sig:
+        return hit[1]
+    data = read_json(path, default)
+    _json_cache[str(path)] = (sig, data)
+    return data
+
+
+def write_json_cached(path, data):
+    write_json(path, data)
+    try:
+        _json_cache[str(path)] = (_sig(path), data)
+    except OSError:
+        _json_cache.pop(str(path), None)

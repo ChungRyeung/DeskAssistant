@@ -1,14 +1,8 @@
 """2-gram·덮개(coverage)·마크다운 본문 뽑기.
 
-다른 모듈은 `import corpus` 로 부른다. parse·build_corpus 는 말뭉치를 미리
-만드는 명령줄 도구이고 앱은 부르지 않는다.
-
-    python backend/corpus.py <latest 폴더> <출력 폴더>
+vault·retrieval·judge·pipeline 이 쓴다.
 """
-import json
 import re
-import sys
-from pathlib import Path
 
 _STRIP = re.compile(r"[^0-9A-Za-z가-힣]")
 
@@ -77,45 +71,3 @@ def parse_markdown_text(raw_text, source_name=""):
         "contents": " ".join(body),
         "metadata": metadata,
     }
-
-
-def parse(path):
-    p = Path(path)
-    return parse_markdown_text(p.read_text(encoding="utf-8"), source_name=p.name)
-
-
-def build_corpus(src_dir, out_dir):
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    md_files = sorted(
-        p for p in Path(src_dir).rglob("*.md")
-        if not p.name.startswith(".") and p.name != "ARCHIVE_ONLY.md"
-    )
-    records = [parse(p) for p in md_files]
-    with open(out / "corpus.jsonl", "w", encoding="utf-8") as f:
-        for r in records:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    parquet_written = False
-    try:
-        import pandas as pd
-        pd.DataFrame(records).to_parquet(out / "corpus.parquet", engine="pyarrow")
-        parquet_written = True
-    except Exception:
-        pass
-    manifest = {
-        "document_count": len(records),
-        "doc_ids": [r["doc_id"] for r in records],
-        "files": [p.name for p in md_files],
-        "parquet_written": parquet_written,
-    }
-    (out / "manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    return manifest
-
-
-if __name__ == "__main__":
-    if len(sys.argv) < 3:
-        print("usage: python corpus.py <vault_latest_dir> <build_dir>")
-        sys.exit(2)
-    print(json.dumps(build_corpus(sys.argv[1], sys.argv[2]), ensure_ascii=False, indent=2))

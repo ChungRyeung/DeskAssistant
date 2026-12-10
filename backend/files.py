@@ -78,20 +78,6 @@ def _kind_of(p):
     return KIND_BY_EXT.get(ext) or (ext.lstrip(".").upper() if ext else "파일")
 
 
-def _original_index():
-    idx = {}
-    for doc_id, d in vault.catalog().items():
-        vs = d.get("versions") or []
-        for i, v in enumerate(vs):
-            info = {"doc_id": doc_id, "v": v.get("v"), "latest": i == len(vs) - 1,
-                    "masked": v.get("masked_count") or 0}
-            if v.get("original"):
-                idx[v["original"]] = info
-            for a in v.get("aliases") or []:
-                idx[a] = {**info, "duplicate": True}
-    return idx
-
-
 def listdir(path):
     import sources
     p = Path(path)

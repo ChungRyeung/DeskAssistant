@@ -169,7 +169,7 @@ def _letters(n):
 
 class Mapping:
     def __init__(self):
-        data = _read_cached(MAPPING_FILE, {})
+        data = config.read_json_cached(MAPPING_FILE, {})
         if not isinstance(data, dict):
             data = {}
         self.r2t = dict(data.get("r2t") or {})
@@ -231,24 +231,6 @@ def _model_settings():
     return _settings_cache["v"]
 
 
-# 파일을 바뀔 때만 다시 읽는다 (마스킹 규칙·가명표)
-_file_cache = {}
-
-
-def _read_cached(path, default):
-    try:
-        st = os.stat(path)
-        sig = (st.st_mtime_ns, st.st_size)
-    except OSError:
-        return default
-    hit = _file_cache.get(str(path))
-    if hit and hit[0] == sig:
-        return hit[1]
-    data = config.read_json(path, default)
-    _file_cache[str(path)] = (sig, data)
-    return data
-
-
 def load_model(background=True):
     """마스킹 모델을 불러온다. 설정에서 껐거나 실패하면 정형 규칙만 쓴다."""
     import maskmodel
@@ -276,11 +258,6 @@ def engine_status():
 
 
 # 예전 이름 (다른 모듈 호환)
-def komask_status():
-    st = engine_status()
-    return {"connected": st["model"], "ner": st["model"], "error": st["error"]}
-
-
 def _model_findings(text, add):
     import maskmodel
     if not maskmodel.available() or not _model_settings()[1]:
@@ -431,7 +408,7 @@ def _known_names(text, add, mp):
 
 def detect(text, use_model=True):
     text = text or ""
-    rules = _read_cached(RULES_FILE, {})
+    rules = config.read_json_cached(RULES_FILE, {})
     if not isinstance(rules, dict):
         rules = {}
     found = []
@@ -587,12 +564,6 @@ def learn(text, use_model=True):
     return spans
 
 
-def pii_count(text):
-    """원문에서 보내기 직전에 가릴 정보 수 (확정, 보류)."""
-    spans = detect(text or "")
-    return sum(1 for f in spans if not f["hold"]), sum(1 for f in spans if f["hold"])
-
-
 def restore(text):
     if not text:
         return text
@@ -600,11 +571,6 @@ def restore(text):
         t2r = Mapping().t2r
     mapping = dict(sorted(t2r.items(), key=lambda kv: len(kv[0]), reverse=True))
     return restore_korean_josa(text, mapping)
-
-
-def known_tokens():
-    with _lock:
-        return dict(Mapping().t2r)
 
 
 def outbound_check(serialized):

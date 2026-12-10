@@ -24,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 import config  # noqa: E402
+import answer  # noqa: E402
 import judge  # noqa: E402
 import masker  # noqa: E402
 import mcp_server  # noqa: E402
@@ -57,11 +58,11 @@ class MaskLast(unittest.TestCase):
     def setUpClass(cls):
         seed.load(os.path.join(TMP, "seed"))
         retrieval.reload_local()
-        judge.QwenCaller = CapturingCaller
+        judge.QwenCaller = answer.QwenCaller = CapturingCaller
 
     @classmethod
     def tearDownClass(cls):
-        judge.QwenCaller = REAL_CALLER
+        judge.QwenCaller = answer.QwenCaller = REAL_CALLER
         pass  # 같은 프로세스의 다른 시험이 같은 데이터 폴더를 쓸 수 있어 끝날 때 지운다
 
     def setUp(self):
@@ -95,12 +96,12 @@ class MaskLast(unittest.TestCase):
         self.assertEqual(next(s for s in out["steps"] if s["key"] == "final")["verdict"], "통과")
 
     def test_related_stays_local(self):
-        out = judge.related("김민지 매니저 보고서 마감", 4)
+        out = answer.related("김민지 매니저 보고서 마감", 4)
         self.assertFalse(SENT)
         self.assertTrue(any("김민지" in it["quote"] for it in out["items"]))
 
     def test_ask_masks_question_and_sources(self):
-        out = judge.ask("김민지 매니저에게 보고서를 언제까지 내?")
+        out = answer.ask("김민지 매니저에게 보고서를 언제까지 내?")
         sent = json.dumps(SENT, ensure_ascii=False)
         self.assertTrue(SENT)
         for r in REAL:
@@ -143,11 +144,11 @@ class MaskLast(unittest.TestCase):
                 import io
                 import urllib.error
                 raise urllib.error.HTTPError("http://x", 401, "bad key", {}, io.BytesIO(b"bad key"))
-        judge.QwenCaller = FailingCaller
+        judge.QwenCaller = answer.QwenCaller = FailingCaller
         try:
-            out = judge.ask("김민지 매니저에게 보고서를 언제까지 내?")
+            out = answer.ask("김민지 매니저에게 보고서를 언제까지 내?")
         finally:
-            judge.QwenCaller = CapturingCaller
+            judge.QwenCaller = answer.QwenCaller = CapturingCaller
         self.assertIsNone(out["answer"])
         self.assertTrue(out.get("error"))
 

@@ -19,7 +19,7 @@ def _mmdd(date):
     return f"{d[5:7]}/{d[8:10]}" if len(d) >= 10 else d
 
 
-def summary(include=None, scope="all"):
+def summary(include=None):
     inc = {"latest": True, "reason": True, "source": True, "old": False, **(include or {})}
     lines = [f"[내 자료 최신 기준 · {time.strftime('%m월 %d일')}]"]
     items = 0
