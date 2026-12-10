@@ -56,6 +56,9 @@ async function refreshStatus() {
   renderNav();
   const pill = $('#indexPill');
   if (pill) pill.outerHTML = indexPill();
+  // 검사 전 엔진 줄은 준비 상태를 따라간다 (AutoRAG 준비 중 → 문서 n개)
+  const line = $('#engineLine');
+  if (line && !S.running && !S.result) line.innerHTML = checkEngineLine();
 }
 
 function indexPill() {
@@ -75,14 +78,21 @@ function renderCheck() {
   view().innerHTML = `
     <div class="page-head">
       <div><h1>초안 검사</h1><p>AutoRAG가 내 PC 문서에서 최신 기준을 찾고, Qwen에 보내기 직전에 개인정보를 가려 대조해요</p></div>
-      ${indexPill()}
     </div>
+    <div id="engineLine" style="margin-bottom:20px">${checkEngineLine()}</div>
     <div class="cols">
       <div class="stack" id="mainCol">${res ? resultMainHtml(res) : inputHtml()}</div>
       <aside class="card side" id="sideCol">${sideHtml(res)}</aside>
     </div>`;
   bindCheck();
   if (!res) { loadRecent(); previewMask(); }
+}
+
+// 초안 검사 위 엔진 줄: 검사 중이면 지금 도는 엔진, 결과가 있으면 한 일, 아니면 준비 상태
+function checkEngineLine() {
+  if (S.running) return engineLine(S.status, { live: S.live || { active: [], seen: [] } });
+  if (S.result) return engineLine(S.status, { res: S.result });
+  return engineLine(S.status);
 }
 
 function inputHtml() {
@@ -96,7 +106,6 @@ function inputHtml() {
         <span class="small sub">Ctrl+Enter</span>
       </div>
     </div>
-    ${S.running ? `<div class="banner"><span class="spinner"></span><span id="progressText">${esc(S.progress || '검사를 준비하는 중')}</span></div>` : ''}
     <div class="card recent" id="recent"></div>`;
 }
 
@@ -192,7 +201,7 @@ async function startCheck() {
   if (S.running) return;
   S.running = true;
   S.result = null;
-  S.progress = '검사를 준비하는 중';
+  S.live = null;
   renderCheck();
   try {
     const model = (S.status?.model || {}).model;
@@ -200,10 +209,10 @@ async function startCheck() {
       origin: 'main',
       modelName: model,
       searchBackend: (S.status?.index || {}).backend,
-      onProgress: (txt) => {
-        S.progress = txt;
-        const el = $('#progressText');
-        if (el) el.textContent = txt;
+      onProgress: (txt, job) => {
+        if (job) S.live = liveStep(S.live, job);
+        const line = $('#engineLine');
+        if (line) line.innerHTML = checkEngineLine();
       },
     });
     S.running = false;
@@ -227,7 +236,15 @@ async function openJob(id) {
       S.draft = j.draft || '';
       S.running = true;
       renderCheck();
-      const out = await runCheck(j.draft, { origin: j.origin }); // 같은 글을 새로 돌리지 않도록: 끝날 때까지 이 작업만 본다
+      S.live = null;
+      const out = await runCheck(j.draft, {
+        origin: j.origin,
+        onProgress: (txt, job) => {
+          if (job) S.live = liveStep(S.live, job);
+          const line = $('#engineLine');
+          if (line) line.innerHTML = checkEngineLine();
+        },
+      });
       S.running = false;
       S.result = out.result ? { ...out.result, _draft: j.draft } : null;
     } else if (j.result) {
@@ -393,8 +410,7 @@ function sideHtml(res) {
   return `
     <div class="tabs"><button data-tab="steps" class="${tab === 'steps' ? 'on' : ''}">사고과정</button>
       <button data-tab="evidence" class="${tab === 'evidence' ? 'on' : ''}">근거 원문</button></div>
-    <div class="tabpane">${tab === 'steps' ? stepsHtml(res) : evidenceHtml(res)}</div>
-    ${res && tab === 'steps' ? `<div class="side-foot">${checkFacts(res)}</div>` : ''}`;
+    <div class="tabpane">${tab === 'steps' ? stepsHtml(res) : evidenceHtml(res)}</div>`;
 }
 
 function stepRow({ title, note = '', time = '', body = '', state = 'ok', warn = false }) {

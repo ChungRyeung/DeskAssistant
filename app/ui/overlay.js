@@ -175,9 +175,11 @@ async function check() {
   R.busy = true;
   compactMode();
   const st = R.status || {};
-  const waitBody = (txt) => `<div class="waiting"><span class="spinner"></span><span>${esc(txt)}</span></div>
+  // 대기 중: 엔진 줄에서 지금 도는 엔진만 켠다
+  let live = null;
+  const waitBody = () => `${engineLine(st, { live: live || { active: [], seen: [] }, compact: true })}
     <div class="small sub">링을 닫아도 계속돼요. 끝나면 알려 드려요</div>`;
-  panelAt(panelShell('규칙 충돌 검사', waitBody('검사를 준비하는 중')));
+  panelAt(panelShell('규칙 충돌 검사', waitBody()));
   R.cancel = { cancelled: false };
   try {
     const out = await runCheck(R.text, {
@@ -187,8 +189,9 @@ async function check() {
       signal: R.cancel,
       onProgress: (txt, job) => {
         R.lastJob = job;
+        if (job) live = liveStep(live, job);
         const body = el('panel').querySelector('.body');
-        if (body) body.innerHTML = waitBody(txt);
+        if (body) body.innerHTML = waitBody();
       },
     });
     R.busy = false;
@@ -201,11 +204,11 @@ async function check() {
   }
 }
 
-// 링 결과 카드: 사실 한 줄 · 카드 목록 · 가명 짝 · 버튼 2개 (판정 종류는 카드마다 붙어 있어 따로 세지 않는다)
+// 링 결과 카드: 엔진 줄 · 카드 목록 · 가명 짝 · 버튼 2개 (판정 종류는 카드마다 붙어 있어 따로 세지 않는다)
 function showCheckResult(res, job) {
   const items = orderedItems(res);
   const body = `
-    ${checkFacts(res)}
+    ${engineLine(R.status, { res, compact: true })}
     ${res.status === 'BLOCKED' ? `<div class="banner err">${icon('lock', 'sm')}개인정보가 남아 밖으로 보내지 않았어요</div>` : ''}
     ${items.map((it) => itemCard(it, { compact: true })).join('')}
     ${pairsRow(res)}`;
@@ -227,15 +230,11 @@ function showCheckResult(res, job) {
 async function related() {
   R.busy = true;
   compactMode();
-  const searching = ragState((R.status || {}).index) === 'off' ? '로컬 검색' : 'AutoRAG';
-  panelAt(panelShell('관련 문서 찾기', `<div class="waiting"><span class="spinner"></span>${searching}로 내 PC 문서에서 찾는 중</div>`));
+  panelAt(panelShell('관련 문서 찾기', engRow([engNode('search', 'run', '내 PC 원문에서 찾는 중', { compact: true })], true)));
   try {
     const r = await api('/api/related', { text: R.text, top_k: 6 });
     const rag = r.backend === 'autorag';
-    const body = `${factsLine([
-        fact('search', `${rag ? 'AutoRAG' : '로컬'} 검색 · 문서 ${r.items.length}개${secs(r.ms) ? ' · ' + secs(r.ms) : ''}`, rag ? '' : 'warn'),
-        fact('lock', '내 PC 안에서만 검색 · 밖으로 보낸 것 없음'),
-      ])}
+    const body = `${engRow([engNode('search', rag ? 'done' : 'warn', `${rag ? '' : '로컬 '}검색 · 문서 ${r.items.length}개${secs(r.ms) ? ' · ' + secs(r.ms) : ''} · 밖으로 보낸 것 없음`, { compact: true })], true)}
       ${r.items.map((h, i) => `<div class="hit"><b>[${i + 1}] ${esc(h.title)} <span class="small muted">${shortDate(h.date)}${h.has_history ? ' · 바뀐 이력 있음' : ''}</span></b>
         <div class="small">${esc((h.quote || '').slice(0, 140))}</div>
         ${h.original || h.file ? `<button class="src" data-open="${esc(h.original || h.file)}">원본 열기 ${icon('external', 'sm')}</button>` : ''}</div>`).join('') || '<div class="empty">찾은 문서가 없어요</div>'}`;
@@ -262,7 +261,7 @@ async function pseudoCopy() {
     const r = await api('/api/mask', { text: R.text, source: '가명으로 복사' });
     if (window.desk) await window.desk.copy(r.masked);
     const ok = r.check ? r.check.ok : true;
-    const body = `${factsLine([maskFact((r.spans || []).length, { ok, problem: ok ? '' : '검사에 걸림 · ' + (r.check.problems || []).join(', ') })])}
+    const body = `${engRow([engNode('mask', ok ? 'done' : 'bad', `가명 ${(r.spans || []).length}건 · ${ok ? '보내기 전 검사 통과' : '검사에 걸림 · ' + esc((r.check.problems || []).join(', '))}`, { compact: true })], true)}
       <div class="masked-box">${decorateTokens(r.masked, (r.spans || []).map((s) => s.token))}</div>
       <div class="small sub">클립보드에 가명 글을 넣었어요. 웹 AI 창에 그대로 붙여넣으면 돼요</div>`;
     panelAt(panelShell('가명으로 복사', body));

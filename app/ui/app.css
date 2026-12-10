@@ -84,7 +84,6 @@ body { display: flex; min-height: 100vh; }
 .step h5 .t { margin-left: auto; font-weight: 400; color: var(--sub); font-size: 12px; }
 .step p { margin: 2px 0 0; font-size: 13px; color: var(--ink-2); }
 .step h5.warn { color: var(--amber); }
-.side-foot { padding: 12px 16px; border-top: 1px solid var(--line-2); }
 .ev-item { padding: 12px 0; border-bottom: 1px solid var(--line-2); font-size: 13.5px; }
 .ev-item:last-child { border-bottom: 0; }
 .ev-item h6 { margin: 0 0 4px; font-size: 13.5px; display: flex; gap: 6px; align-items: center; }

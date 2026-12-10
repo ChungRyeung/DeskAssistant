@@ -64,8 +64,31 @@ label.field > small { display: block; color: var(--sub); font-size: 12px; margin
 .warn-text { color: var(--amber); }
 .bad-text { color: var(--red); }
 
-/* 사실 한 줄 (AutoRAG 검색·가명·Qwen 호출): 모든 화면이 이 모양 하나 */
-.facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 12.5px; color: var(--ink-2); }
+/* 엔진 줄 (AutoRAG Agent → 마스킹 모델 → Qwen API): 모든 화면이 이 모양 하나.
+   파란색은 지금 도는 엔진에만 쓴다 */
+.engines { display: flex; align-items: stretch; gap: 6px; }
+.eng { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: #fff; transition: border-color .2s, box-shadow .2s; }
+.eng-ic { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex: none; background: var(--gray-weak); color: var(--ink-2); }
+.eng-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
+.eng-t b { font-size: 13.5px; color: var(--ink); }
+.eng-t small { font-size: 12px; color: var(--sub); }
+.eng-arrow { display: grid; place-items: center; color: var(--muted); }
+.eng.run { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(39, 71, 216, .12); }
+.eng.run .eng-ic { background: var(--blue-weak); }
+.eng.run .eng-t b, .eng.run .eng-t small { color: var(--blue); }
+.eng.wait { opacity: .5; }
+.eng.warn .eng-t small { color: var(--amber); }
+.eng.bad .eng-t small { color: var(--red); }
+/* 링 카드처럼 좁은 곳: 위에서 아래로 세 줄 (순서 그대로) */
+.engines.compact { flex-direction: column; gap: 4px; }
+.engines.compact .eng-arrow { display: none; }
+.engines.compact .eng { padding: 6px 10px; gap: 9px; border-radius: 10px; }
+.engines.compact .eng-ic { width: 24px; height: 24px; border-radius: 7px; }
+.engines.compact .eng-t { flex-direction: row; align-items: baseline; gap: 10px; }
+.engines.compact .eng-t b { font-size: 12.5px; width: 104px; flex: none; white-space: nowrap; }
+.engines.compact .eng-t small { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.eng-ic .spinner { width: 14px; height: 14px; }
+
 .fact { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .fact svg { color: var(--sub); }
 .fact.warn, .fact.warn svg { color: var(--amber); }

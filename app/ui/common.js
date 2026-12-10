@@ -155,38 +155,81 @@ function callFacts(res) {
 }
 
 /* ───── 같은 정보는 같은 모양으로 ───── */
-// 사실 한 줄: 아이콘 + 글. 검색·가리기·Qwen 호출처럼 '무엇을 했는지'는 어느 화면이든 이 모양 하나로 보인다
+// 짧은 사실 하나: 아이콘 + 글 (AI 공유의 검사 결과, 링 상태줄의 AutoRAG 경고)
 function fact(ic, text, cls = '') {
   return `<span class="fact ${cls}">${icon(ic, 'sm')}<span>${text}</span></span>`;
-}
-function factsLine(items) {
-  return `<div class="facts">${items.filter(Boolean).join('')}</div>`;
-}
-
-// 가리기 결과: 가명 n건 · 보내기 전 검사 결과 (검사·가명 복사가 같이 쓴다)
-function maskFact(n, { ok = true, problem = '' } = {}) {
-  return fact('lock', `가명 ${n}건 · ${ok ? '보내기 전 검사 통과' : esc(problem || '보내기 전 검사에서 막음')}`, ok ? '' : 'bad');
 }
 
 function qwenName(model) {
   const m = String(model || '');
-  return /^qwen/i.test(m) ? esc(m) : `Qwen API${m ? ' · ' + esc(m) : ''}`;
+  return /^qwen/i.test(m) ? esc(m) : `${m ? esc(m) : 'Qwen'}`;
 }
 
-// 이 검사에서 AutoRAG·마스킹 모델·Qwen 이 한 일. 숫자(횟수·시간)는 이 한 줄에만 둔다
-function checkFacts(res) {
-  const f = callFacts(res);
-  const t = (ms) => (secs(ms) ? ` · ${secs(ms)}` : '');
-  const search = f.autorag && f.local ? `AutoRAG + 로컬(일부) 검색 ${f.searches}회`
-    : f.autorag ? `AutoRAG 검색 ${f.searches}회`
-    : f.local ? `로컬 검색 ${f.searches}회 · AutoRAG 실패` : '검색 안 함';
-  const blocked = res.status === 'BLOCKED';
-  const maskProblem = f.unverified ? `검사 기록 없이 나간 요청 ${f.unverified}건` : '보내기 전 검사에서 막음';
-  return factsLine([
-    fact('search', search + (f.autorag || f.local ? t(f.retrMs) : ''), f.local ? 'warn' : ''),
-    maskFact(f.masked, { ok: !blocked && !f.unverified, problem: maskProblem }),
-    fact('cloud', f.calls ? `${qwenName(f.model)} ${f.calls}회${t(f.judgeMs)}` : 'Qwen 0회'),
-  ]);
+/* ───── 엔진 줄: AutoRAG Agent → 마스킹 모델 → Qwen API ─────
+   AutoRAG·마스킹 모델·Qwen 이 무엇을 하는지는 어느 화면이든 이 줄 하나로 보인다.
+   - 검사 전: 각 엔진의 준비 상태
+   - 검사 중: 서버가 알려 준 단계의 엔진만 파랗게 켠다 (지금 도는 곳)
+   - 검사 뒤: 이 검사에서 한 일 (횟수·시간). 숫자는 이 줄에만 둔다 */
+const ENGINES = { search: ['search', 'AutoRAG Agent'], mask: ['shield', '마스킹 모델'], judge: ['cloud', 'Qwen API'] };
+
+function engNode(key, state, sub, { compact = false } = {}) {
+  const [ic, name] = ENGINES[key];
+  const glyph = state === 'run' ? '<span class="spinner"></span>' : icon(ic, compact ? 'sm' : '');
+  return `<div class="eng ${state}"><span class="eng-ic">${glyph}</span>
+    <span class="eng-t"><b>${name}</b><small>${sub}</small></span></div>`;
+}
+
+function engRow(nodes, compact = false) {
+  return `<div class="engines ${compact ? 'compact' : ''}">${nodes.join(`<span class="eng-arrow">${icon('arrow', 'sm')}</span>`)}</div>`;
+}
+
+// 서버 작업 단계 → 지금 도는 엔진. 검색 단계를 따로 알려 주지 않는 서버는 judge 단계에서 문장마다 찾고 판정하므로 둘 다 켠다
+function liveStep(prev, job) {
+  const live = { active: [], seen: [...((prev && prev.seen) || [])], searchStep: !!(prev && prev.searchStep), progress: (job && job.progress) || {} };
+  const s = (job && job.step) || 'queued';
+  if (/search|retriev/.test(s)) { live.active = ['search']; live.searchStep = true; }
+  else if (/mask/.test(s)) live.active = ['mask'];
+  else if (/judge/.test(s)) live.active = live.searchStep ? ['judge'] : ['search', 'judge'];
+  live.active.forEach((k) => { if (!live.seen.includes(k)) live.seen.push(k); });
+  return live;
+}
+
+function engineLine(status, { res = null, live = null, compact = false } = {}) {
+  const st = status || {};
+  const ix = st.index || {};
+  const md = st.model || {};
+  const m = st.masking || {};
+  const node = (k, state, sub) => engNode(k, state, sub, { compact });
+  if (res) {
+    const f = callFacts(res);
+    const t = (ms) => (secs(ms) ? ` · ${secs(ms)}` : '');
+    const blocked = res.status === 'BLOCKED';
+    const maskOk = !blocked && !f.unverified;
+    return engRow([
+      f.autorag || f.local
+        ? node('search', f.local ? 'warn' : 'done', f.local && !f.autorag ? `로컬 검색 ${f.searches}회 · AutoRAG 실패` : `검색 ${f.searches}회${t(f.retrMs)}${f.local ? ' · 일부 로컬' : ''}`)
+        : node('search', 'wait', '검색 안 함'),
+      node('mask', maskOk ? 'done' : 'bad', `가명 ${f.masked}건 · ${maskOk ? '보내기 전 검사 통과' : (f.unverified ? `미확인 ${f.unverified}건` : '보내기 전에 막음')}`),
+      f.calls ? node('judge', 'done', `${qwenName(f.model)} ${f.calls}회${t(f.judgeMs)}`) : node('judge', 'wait', 'Qwen 0회'),
+    ], compact);
+  }
+  if (live) {
+    const p = live.progress || {};
+    const n = p.total ? ` · 문장 ${p.done || 0}/${p.total}` : '';
+    const both = live.active.includes('search') && live.active.includes('judge');
+    const runTxt = { search: both ? '문장마다 찾는 중' : `내 PC 원문에서 찾는 중${n}`, mask: '보내기 전에 가리는 중', judge: `${qwenName(p.model || md.model)} 판정 중${n}` };
+    const stateOf = (k) => (live.active.includes(k) ? 'run' : live.seen.includes(k) ? 'done' : 'wait');
+    const subOf = (k) => (stateOf(k) === 'run' ? runTxt[k] : stateOf(k) === 'done' ? '끝남' : '대기');
+    return engRow(['search', 'mask', 'judge'].map((k) => node(k, stateOf(k), subOf(k))), compact);
+  }
+  const docs = (st.counts || {}).latest ?? ix.doc_count ?? 0;
+  const rag = ragState(ix);
+  return engRow([
+    rag === 'on' ? node('search', 'idle', `내 PC 원문 · 문서 ${docs}개${(ix.message || '').includes('상주') ? ' · 상주' : ''}`)
+      : node('search', 'warn', rag === 'starting' ? `준비 중 · 문서 ${docs}개` : '꺼짐 · 로컬 검색으로'),
+    m.connected === false ? node('mask', 'warn', '모델 연결 안 됨 · 규칙만') : node('mask', 'idle', '내 PC · 보내기 직전에 가명으로'),
+    md.ready ? node('judge', 'idle', esc(md.model || '')) : node('judge', 'warn', '키 또는 주소 없음'),
+  ], compact);
 }
 
 // 실명 → 가명 짝. 메인 '검사한 글' 아래와 링 결과 아래에 같은 모양으로
