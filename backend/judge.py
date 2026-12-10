@@ -491,8 +491,11 @@ def _engine_label(backend):
 
 
 # ── 초안 검사 ───────────────────────────────────────────
-def check(draft, mode="claims"):
+def check(draft, mode="claims", progress=None):
+    """progress(step, info) 는 단계마다 불린다. 안에서 BaseException 을 던지면 검사가 멈춘다."""
     s = config.load_settings()
+    tell = progress or (lambda step, info: None)
+    tell("mask", {"done": 0, "total": 0})
     steps = []
     t0 = time.time()
     m = masker.mask(draft, source="초안 검사", context_label="초안 검사")
@@ -523,7 +526,10 @@ def check(draft, mode="claims"):
     top_k = 3 if mode == "single" else 6
     work, judge_ms, backends = [], 0, []
     mask_text = _masker_cache()
+    info = {"done": 0, "total": len(claims), "model": s.get("qwen_model"),
+            "search": retrieval.status().get("backend")}
     for ci, c in enumerate(claims):
+        tell("search", dict(info, done=ci))
         tc = time.time()
         res, sr = evaluate_one(c, caller, post_cut, top_k=top_k, mask_text=mask_text)
         backends.append(sr["backend"])
@@ -551,6 +557,7 @@ def check(draft, mode="claims"):
                     res["qwen_attempts"] += res2["qwen_attempts"]
                 rest = rest[3:]
         judge_ms += int((time.time() - tc) * 1000) - sr["ms"]
+        tell("judge", dict(info, done=ci + 1, search=sr["backend"]))
         for r, srx, ms in mine:
             work.append((ci, c, r, srx, ms))
 
