@@ -1,0 +1,4 @@
+# Masking model runtime (CPU). Python 3.12 verified.
+numpy==2.5.5
+onnxruntime==1.32.0
+tokenizers==0.23.3
