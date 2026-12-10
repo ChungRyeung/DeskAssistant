@@ -14,8 +14,15 @@ import vault
 from extract import SUPPORTED
 
 SEEN = config.PRIVATE / "seen-files.json"
-SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", ".obsidian", "정리됨", "$RECYCLE.BIN"}
+SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "env", ".obsidian", "정리됨",
+             "$recycle.bin", "system volume information", "windows", "program files", "program files (x86)",
+             "programdata", "appdata", "site-packages", "dist", "build", "bin", "obj", "target", "out",
+             ".idea", ".vscode", ".cache", "cache", "caches", "temp", "tmp", "logs", "log", "assets",
+             "packages", ".gradle", ".m2", ".nuget", "deps"}
+SKIP_EXT = {".log", ".lock", ".map", ".min.js"}
 MAX_FILES = 5000
+MAX_FILE_BYTES = 5 * 1024 * 1024   # 이보다 큰 파일은 넣지 않는다 (로그·덤프)
+PER_PASS = 300                     # 한 번에 넣는 파일 수 (나머지는 다음 차례에)
 UNREADABLE_HINT = {".hwp": "HWPX로 저장", ".doc": "DOCX로 저장", ".ppt": "PPTX로 저장",
                    ".xls": "XLSX로 저장", ".jpg": "글자 인식 필요", ".jpeg": "글자 인식 필요",
                    ".png": "글자 인식 필요"}
@@ -30,10 +37,30 @@ def source_paths():
     return [p for p in files._source_paths() if p]
 
 
+def is_drive_root(path):
+    p = os.path.abspath(str(path))
+    return os.path.dirname(p.rstrip("\\/")) in ("", p.rstrip("\\/")) or len(p.rstrip("\\/")) <= 3
+
+
+def check_source(path):
+    """연결해도 되는 폴더인가. 안 되면 이유 문자열."""
+    p = Path(path)
+    if not p.is_dir():
+        return "폴더를 찾지 못했어요"
+    if is_drive_root(p):
+        return "드라이브 전체는 연결할 수 없어요. 문서가 있는 폴더를 골라 주세요"
+    low = str(p).lower()
+    if any(x in low for x in ("\\windows", "\\program files", "\\appdata", "\\programdata")):
+        return "시스템 폴더는 연결할 수 없어요"
+    if p.resolve() == Path.home().resolve():
+        return "사용자 폴더 전체는 너무 커요. 문서·바탕 화면처럼 문서가 있는 폴더를 골라 주세요"
+    return None
+
+
 def walk(root, limit=MAX_FILES):
     n = 0
     for dirpath, dirnames, names in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+        dirnames[:] = [d for d in dirnames if d.lower() not in SKIP_DIRS and not d.startswith((".", "$", "~"))]
         for nm in names:
             if nm.startswith((".", "~$")):
                 continue
@@ -55,12 +82,17 @@ def sync(paths=None):
         seen = config.read_json(SEEN, {})
         if not isinstance(seen, dict):
             seen = {}
+        if _has_pypdf():
+            seen = {k: v for k, v in seen.items() if not str(v).startswith("nopdf:")}
         todo = []
+        skipped = 0
+        need_pdf = 0
         for root in (paths or source_paths()):
-            if not Path(root).is_dir():
+            if not Path(root).is_dir() or check_source(root):
                 continue
             for p in walk(root):
-                if p.suffix.lower() not in SUPPORTED:
+                ext = p.suffix.lower()
+                if ext not in SUPPORTED or ext in SKIP_EXT:
                     continue
                 try:
                     st = p.stat()
@@ -69,26 +101,97 @@ def sync(paths=None):
                 sig = f"{st.st_size}:{int(st.st_mtime)}"
                 if seen.get(str(p)) == sig:
                     continue
+                if st.st_size > MAX_FILE_BYTES:
+                    seen[str(p)] = sig
+                    skipped += 1
+                    continue
                 todo.append((st.st_mtime, p, sig))
         todo.sort(key=lambda x: (x[0], str(x[1])))   # 오래된 판부터 넣어야 판 순서가 맞다
-        for _, p, sig in todo:
+        later = max(0, len(todo) - PER_PASS)
+        for _, p, sig in todo[:PER_PASS]:
+            time.sleep(0.02)  # 큰 폴더를 처음 연결해도 PC 가 버벅이지 않게 천천히 넣는다
+            seen[str(p)] = sig
+            if not _worth_ingesting(p):
+                skipped += 1
+                continue
             try:
                 r = vault.ingest_file(p, original=str(p), quiet=True)
                 if r.get("status") == "ok":
                     added += 1
+                elif r.get("status") in ("unsupported", "empty"):
+                    skipped += 1
+                    if "pypdf" in (r.get("message") or ""):
+                        seen[str(p)] = "nopdf:" + sig   # 패키지를 깔면 다시 읽는다
+                        need_pdf += 1
             except Exception as e:
                 vault.log_activity("error", f"{p.name}: {e}")
-            seen[str(p)] = sig
         if todo:
             config.write_json(SEEN, seen)
-            vault.log_activity("sync", f"연결한 폴더에서 {len(todo)}개 확인 · 새로 넣음 {added}개")
+            vault.log_activity("sync", f"연결한 폴더에서 {min(len(todo), PER_PASS)}개 확인 · 새로 넣음 {added}개"
+                                       f"{f' · 건너뜀 {skipped}개' if skipped else ''}{f' · 남은 {later}개는 다음 차례에' if later else ''}")
+            if need_pdf:
+                vault.log_activity("skip", f"PDF {need_pdf}개는 pypdf 가 없어 못 읽었어요. start.bat 을 다시 실행하면 설치돼요")
+            if later:
+                threading.Timer(5.0, sync).start()
     finally:
         with _lock:
             _state.update(syncing=False, last=time.time(), added=added)
     return added
 
 
-def start_sync_loop(interval=30.0):
+def _has_pypdf():
+    try:
+        import pypdf  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _worth_ingesting(p):
+    """설정·기록 파일처럼 문서가 아닌 것은 넣지 않는다."""
+    ext = p.suffix.lower()
+    if ext == ".json":
+        # AI 대화 내보내기만 넣는다 (앱 설정 json 은 넣지 않는다)
+        try:
+            from extract import extract
+            return extract(p)["kind"] == "chat"
+        except Exception:
+            return False
+    if ext in (".csv", ".txt", ".md"):
+        try:
+            return p.stat().st_size <= 1024 * 1024
+        except OSError:
+            return False
+    return True
+
+
+def forget(root):
+    """root 아래 파일을 '이미 읽음' 기록에서 지운다."""
+    r = os.path.normcase(os.path.abspath(root)).rstrip("\\/")
+    with _lock:
+        seen = config.read_json(SEEN, {})
+        if not isinstance(seen, dict):
+            return
+        keep = {k: v for k, v in seen.items()
+                if not (os.path.normcase(k) == r or os.path.normcase(k).startswith(r + os.sep))}
+        if len(keep) != len(seen):
+            config.write_json(SEEN, keep)
+
+
+def cleanup_bad_sources():
+    """드라이브 전체·시스템 폴더 연결을 끊고, 거기서만 넣은 문서를 볼트에서 뺀다(원본 파일은 그대로)."""
+    srcs = list(config.load_settings().get("sources") or [])
+    bad = [x for x in srcs if check_source(x) and Path(x).exists()]
+    if not bad:
+        return 0
+    keep = [x for x in srcs if x not in bad]
+    config.save_settings({"sources": keep})
+    n = vault.remove_docs_from(bad, keep_roots=keep)
+    vault.log_activity("sync", f"연결할 수 없는 폴더({', '.join(bad)})를 끊고, 거기서 넣은 문서 {n}개를 목록에서 뺐어요 (원본 파일은 그대로)")
+    return n
+
+
+def start_sync_loop(interval=60.0):
     def loop():
         while True:
             try:
@@ -144,7 +247,29 @@ def file_status(p, idx=None):
     return {**info, "state": "history", "label": f"이력 v{info['v']} · 검색 제외"}
 
 
+_memo = {}
+
+
+def _cached(key, fn, ttl=20.0):
+    """폴더를 훑는 무거운 계산은 잠깐 기억해 둔다 (화면을 누를 때마다 다시 훑지 않게)."""
+    hit = _memo.get(key)
+    sig = (tuple(source_paths()), sync_state().get("last"), len(vault.catalog()))
+    if hit and hit[0] == sig and time.time() - hit[1] < ttl:
+        return hit[2]
+    val = fn()
+    _memo[key] = (sig, time.time(), val)
+    return val
+
+
 def overview():
+    return _cached("overview", _overview)
+
+
+def places():
+    return _cached("places", _places, ttl=60.0)
+
+
+def _overview():
     """연결 폴더별 색인 수와 전체 요약 칩."""
     idx = _index_by_original()
     folders, unread = [], 0
@@ -183,7 +308,7 @@ def _home(*parts):
     return Path.home().joinpath(*parts)
 
 
-def places():
+def _places():
     srcs = source_paths()
     kakao = _count(srcs, lambda p: re.search(r"kakaotalk|카카오톡|카톡", p.name, re.I) is not None)
     mails = _count(srcs, lambda p: p.suffix.lower() == ".eml")

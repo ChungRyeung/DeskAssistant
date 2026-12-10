@@ -31,12 +31,22 @@ if not exist ".venv\Scripts\python.exe" (
   echo [DeskAssistant] Creating Python virtual environment...
   %PYEXE% -m venv .venv
 )
+rem Check the packages really import (an old marker file is not enough).
+if exist ".venv\.deps-ok" (
+  ".venv\Scripts\python.exe" -c "import numpy, onnxruntime, tokenizers, pypdf" >nul 2>nul
+  if errorlevel 1 del ".venv\.deps-ok"
+)
 if exist ".venv\Scripts\python.exe" (
   if not exist ".venv\.deps-ok" (
-    echo [DeskAssistant] Installing masking model packages. This can take a few minutes...
-    ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -q -r requirements.txt
+    echo [DeskAssistant] Installing masking model packages - numpy, onnxruntime, tokenizers, pypdf. This can take a few minutes...
+    ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check --upgrade pip >nul 2>nul
+    ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r requirements.txt
     if errorlevel 1 (
-      echo [DeskAssistant] Package install failed. The app will mask with built-in rules only.
+      echo.
+      echo [DeskAssistant] Package install FAILED. See the messages above.
+      echo  The app will mask with built-in rules only and cannot read PDF files.
+      echo  Fix the error and run start.bat again. Python 3.11 or 3.12 is recommended.
+      pause
     ) else (
       echo ok> ".venv\.deps-ok"
     )
@@ -70,9 +80,17 @@ if not exist "node_modules\electron\path.txt" (
   )
 )
 
-if not exist "AutoRAG-main\dist\cli\index.js" (
-  where autorag >nul 2>nul
-  if errorlevel 1 echo [DeskAssistant] AutoRAG CLI not found. Search uses the local fallback. Run setup-autorag.bat to enable AutoRAG.
+rem AutoRAG (@autorag/librarian) is installed by npm install as an optional dependency. It needs Node.js 24+.
+for /f "tokens=1 delims=." %%v in ('node -p "process.versions.node"') do set NODEMAJOR=%%v
+if not exist "node_modules\@autorag\librarian\dist\cli\index.js" (
+  if %NODEMAJOR% LSS 24 (
+    echo [DeskAssistant] AutoRAG needs Node.js 24 or newer. Current: %NODEMAJOR%. Search uses the local fallback.
+    echo  Install Node.js 24 LTS from https://nodejs.org and run start.bat again.
+  ) else (
+    echo [DeskAssistant] Installing AutoRAG - @autorag/librarian 2.17.0...
+    call npm install --no-audit --no-fund
+    if not exist "node_modules\@autorag\librarian\dist\cli\index.js" echo [DeskAssistant] AutoRAG install failed. Search uses the local fallback.
+  )
 )
 
 call npm start

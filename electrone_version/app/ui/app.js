@@ -457,21 +457,95 @@
     if (!native) return toast('앱에서만 폴더를 고를 수 있어요');
     const p = await native.pickFolder();
     if (!p) return;
-    await api('/api/sources/add', { path: p });
+    try {
+      await api('/api/sources/add', { path: p });
+    } catch (e) {
+      return toast(e.message || '이 폴더는 연결할 수 없어요');
+    }
     toast('폴더를 연결했어요. 읽을 수 있는 파일을 색인하는 중이에요');
     S.indexed = null;
+    S.filesAt = 0;
     setTimeout(async () => { S.indexed = await api('/api/files/indexed').catch(() => null); if (route().name === 'files') SCREENS.files($('#main')); }, 2500);
     await loadFolder(p);
     SCREENS.files($('#main'));
   }
 
+  function closeFolderMenu() {
+    const m = document.getElementById('folderMenu');
+    if (m) m.remove();
+    document.removeEventListener('mousedown', onMenuOutside, true);
+  }
+  function onMenuOutside(e) { if (!e.target.closest('#folderMenu')) closeFolderMenu(); }
+
+  function folderMenu(f, x, y, anchor, main) {
+    closeFolderMenu();
+    const m = document.createElement('div');
+    m.id = 'folderMenu';
+    m.className = 'ctx-menu';
+    m.setAttribute('role', 'menu');
+    m.setAttribute('aria-label', `${f.name} 폴더 메뉴`);
+    m.innerHTML = `
+      ${native ? `<button role="menuitem" data-act="open">${icon('folder-open', 's16')}탐색기에서 열기</button>` : ''}
+      <button role="menuitem" data-act="sync">${icon('refresh-cw', 's16')}지금 다시 읽기</button>
+      <div class="sep" role="separator"></div>
+      <button role="menuitem" class="danger" data-act="unlink">${icon('unlink', 's16')}연결 끊기</button>`;
+    document.body.appendChild(m);
+    const w = m.offsetWidth, h = m.offsetHeight;
+    m.style.left = `${Math.min(x, innerWidth - w - 8)}px`;
+    m.style.top = `${Math.min(y, innerHeight - h - 8)}px`;
+    const items = $$('button', m);
+    items[0].focus();
+    m.addEventListener('keydown', (e) => {
+      const i = items.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); closeFolderMenu(); anchor.focus(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+      else if (e.key === 'Tab') { closeFolderMenu(); }
+    });
+    setTimeout(() => document.addEventListener('mousedown', onMenuOutside, true), 0);
+    m.addEventListener('click', async (e) => {
+      const act = e.target.closest('button')?.dataset.act;
+      if (!act) return;
+      closeFolderMenu();
+      if (act === 'open') return native.openPath(f.path);
+      if (act === 'sync') {
+        await api('/api/files/sync', {}).catch(() => null);
+        toast('폴더를 다시 읽는 중이에요');
+        S.filesAt = 0;
+        return setTimeout(() => { if (route().name === 'files') SCREENS.files(main); }, 2500);
+      }
+      if (act === 'unlink') {
+        const n = f.latest + f.history;
+        const ok = confirm(`‘${f.name}’ 폴더 연결을 끊을까요?\n\n${f.path}\n\n`
+          + `${n ? `이 폴더에서 색인한 문서 ${n}개가 AutoRAG 검색과 목록에서 빠져요. ` : ''}원본 파일은 지우지 않아요.`);
+        if (!ok) return anchor.focus();
+        try {
+          const r = await api('/api/sources/remove', { path: f.path, purge: true });
+          toast(`연결을 끊었어요${r.removed ? ` · 문서 ${r.removed}개를 검색에서 뺐어요` : ''}`);
+        } catch (err) {
+          return toast(`연결을 끊지 못했어요: ${esc(err.message)}`);
+        }
+        if (S.folder && (S.folder === f.path || S.folder.startsWith(f.path))) { S.folder = null; S.list = null; S.sel = null; S.preview = null; }
+        S.filesAt = 0;
+        S.indexed = null;
+        SCREENS.files(main);
+      }
+    });
+  }
+
   SCREENS_files = async function (main) {
-    const [places, indexed] = await Promise.all([
-      api('/api/places').catch(() => []),
-      api('/api/files/indexed').catch(() => ({ folders: [], chips: {} })),
-    ]);
-    S.places = places;
-    S.indexed = indexed;
+    // 같은 화면을 다시 그릴 때마다 서버에 묻지 않는다 (15초 동안은 받은 것을 쓴다)
+    if (!S.places || !S.indexed || Date.now() - (S.filesAt || 0) > 15000) {
+      const [places, indexed] = await Promise.all([
+        api('/api/places').catch(() => []),
+        api('/api/files/indexed').catch(() => ({ folders: [], chips: {} })),
+      ]);
+      S.places = places;
+      S.indexed = indexed;
+      S.filesAt = Date.now();
+    }
+    const indexed = S.indexed;
+    const places = S.places || [];
     if (!S.folder && indexed.folders?.length) await loadFolder(indexed.folders[0].path);
     const ch = indexed.chips || {};
     const items = (S.list?.items || []).filter((it) => !S.filter || it.name.toLowerCase().includes(S.filter.toLowerCase()));
@@ -499,7 +573,7 @@
         <div class="browser">
           <div class="card pad" style="padding:12px">
             <div class="label" style="margin:0 4px 8px">연결한 폴더</div>
-            ${(indexed.folders || []).map((f) => `<button class="folder-item ${S.folder && (S.folder === f.path || S.folder.startsWith(f.path)) ? 'on' : ''}" data-folder="${esc(f.path)}">
+            ${(indexed.folders || []).map((f) => `<button class="folder-item ${S.folder && (S.folder === f.path || S.folder.startsWith(f.path)) ? 'on' : ''}" data-folder="${esc(f.path)}" aria-haspopup="menu" title="우클릭하면 연결 끊기">
               <div class="t">${icon('folder', 's16')}<b class="ellipsis">${esc(f.name)}</b><span>${f.latest}개 색인</span></div>
               <div class="p">${esc(f.path)}</div></button>`).join('') || '<div class="hint" style="padding:6px">아직 연결한 폴더가 없어요</div>'}
             <button class="folder-add" id="addFolder">${icon('plus', 's14')}폴더 추가</button>
@@ -538,6 +612,15 @@
       </section>` : ''}`;
 
     $$('[data-folder]', main).forEach((b) => b.addEventListener('click', async () => { await loadFolder(b.dataset.folder); SCREENS.files(main); }));
+    // 연결한 폴더: 우클릭(또는 메뉴 키·Shift+F10)으로 연결 끊기
+    $$('.folder-item', main).forEach((b) => b.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const f = (S.indexed?.folders || []).find((x) => x.path === b.dataset.folder);
+      if (!f) return;
+      const r = b.getBoundingClientRect();
+      const x = e.clientX || r.left + 24, y = e.clientY || r.bottom;
+      folderMenu(f, x, y, b, main);
+    }));
     $$('tr[data-path]', main).forEach((tr) => {
       const go = async () => {
         if (tr.dataset.dir) { await loadFolder(tr.dataset.path); return SCREENS.files(main); }
