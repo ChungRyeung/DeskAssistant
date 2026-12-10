@@ -307,16 +307,48 @@ def _restore_hist(h):
 
 
 def _dated_caller(caller, hits):
-    by_ev = {h["_rec"].get("evidence_id"): h["_rec"] for h in hits}
+    """hits 는 보낼 모양(가린 것). 후보 글 앞에 [날짜 · 제목] 을 붙여 보낸다."""
+    by_ev = {h["_rec"].get("evidence_id"): h for h in hits}
 
     def call(payload):
         cands = []
         for c in payload.get("candidates") or []:
-            rec = by_ev.get(c.get("evidence_id"))
-            text = f"[{rec.get('date')} · {rec.get('title')}] {rec.get('text')}" if rec else c.get("text")
+            h = by_ev.get(c.get("evidence_id"))
+            text = (f"[{h['_rec'].get('date')} · {h['_mtitle']}] {h['content']}" if h else c.get("text"))
             cands.append({**c, "text": text})
         return caller.judge({**payload, "candidates": cands})
     return call
+
+
+# ── 보내기 직전 가리기 ──────────────────────────────────
+def _masker_cache():
+    """같은 글을 한 검사 안에서 여러 번 가리지 않게 하는 작은 캐시."""
+    memo = {}
+
+    def mask_text(text):
+        text = text or ""
+        if text not in memo:
+            memo[text] = masker.mask(text, register_hold=False)["masked"] if text.strip() else text
+        return memo[text]
+    return mask_text
+
+
+def _masked_view(claim, hits, hdb, mask_text):
+    """원문 문장·후보 조각·제목·이력을 같은 대응표로 가린 '보낼 모양'."""
+    mclaim = mask_text(claim)
+    mhits, vmap = [], {}
+    for h in hits:
+        r = h["_rec"]
+        mtext, mtitle = mask_text(r.get("text")), mask_text(r.get("title"))
+        mhits.append({**h, "content": mtext, "_mtitle": mtitle})
+        contents = mtext if h["source"].endswith(".md") else f"{mtitle} · {mtext}"
+        vmap[h["source"]] = {"doc_id": r["evidence_id"], "contents": contents,
+                             "metadata": {"policy_doc_id": r["doc_id"],
+                                          "evidence_id": r["evidence_id"],
+                                          "version_id": r["version"]}}
+    mhdb = {k: [{**x, **{f: mask_text(x.get(f)) for f in ("previous_rule", "new_rule", "reason", "title")
+                         if x.get(f)}} for x in v] for k, v in hdb.items()}
+    return mclaim, mhits, vmap, mhdb
 
 
 # ── 판정 근거 고르기 ────────────────────────────────────
@@ -356,8 +388,11 @@ def judge_search(claim, top_k):
 
 
 # ── 문장 하나 판정 ─────────────────────────────────────
-def evaluate_one(masked_claim, caller, post_cut, hits_override=None, top_k=3, base_sr=None):
-    claim = retrieval.normalize_query(masked_claim)
+def evaluate_one(raw_claim, caller, post_cut, hits_override=None, top_k=3, base_sr=None,
+                 mask_text=None):
+    """원문 문장으로 검색하고, 보내기 직전에 문장과 후보를 같은 대응표로 가려 판정한다."""
+    mask_text = mask_text or _masker_cache()
+    claim = retrieval.normalize_query(raw_claim)
     if hits_override is not None and base_sr is not None:
         sr = {**base_sr, "hits": hits_override, "vault_map": retrieval.vault_map_for(hits_override)}
     else:
@@ -365,22 +400,23 @@ def evaluate_one(masked_claim, caller, post_cut, hits_override=None, top_k=3, ba
         if hits_override is not None:
             sr = {**sr, "hits": hits_override, "vault_map": retrieval.vault_map_for(hits_override)}
     hdb = {h["_rec"]["doc_id"]: _history_for(h["_rec"]["doc_id"], h["_rec"]["text"]) for h in sr["hits"]}
+    mclaim, mhits, mvmap, mhdb = _masked_view(claim, sr["hits"], hdb, mask_text)
     usable = caller is not None and getattr(caller, "usable", caller.ready)
     n0 = len(caller.calls) if isinstance(getattr(caller, "calls", None), list) else None
-    res = evaluate_check(raw_query=claim, raw_autorag_hits=sr["hits"], vault_map=sr["vault_map"],
+    res = evaluate_check(raw_query=mclaim, raw_autorag_hits=mhits, vault_map=mvmap,
                          qwen_api_key=caller.key if usable else None,
-                         qwen_caller=_dated_caller(caller, sr["hits"]) if usable else None,
-                         backend=sr["backend"], post_cut_mode=post_cut, history_db=hdb,
+                         qwen_caller=_dated_caller(caller, mhits) if usable else None,
+                         backend=sr["backend"], post_cut_mode=post_cut, history_db=mhdb,
                          masking_connected=True)
     if n0 is not None:
         _fix_reason(res, caller, caller.calls[n0:])
     if res["judgment"] == "CONFLICT" and not res["history"] and res["evidence"]:
         ev0 = res["evidence"][0]
-        hs = hdb.get(ev0["doc_id"])
+        hs = mhdb.get(ev0["doc_id"])
         if hs:
             h0 = hs[0]
-            pc = coverage(masked_claim, h0.get("previous_rule") or "")
-            nc = coverage(masked_claim, ev0.get("quoted_span") or "")
+            pc = coverage(mclaim, h0.get("previous_rule") or "")
+            nc = coverage(mclaim, ev0.get("quoted_span") or "")
             if pc >= 0.35 and pc >= nc + 0.1:
                 res["judgment"] = "OUTDATED_REF"
                 res["history"] = [h0]
@@ -474,9 +510,9 @@ def check(draft, mode="claims"):
 
     t1 = time.time()
     if mode == "single":
-        sp = {"claims": [m["masked"]], "truncated": 0, "greetings": 0}
+        sp = {"claims": [draft], "truncated": 0, "greetings": 0}
     else:
-        sp = split_claims_info(m["masked"])
+        sp = split_claims_info(draft)
     claims = sp["claims"]
     steps.append({"key": "split", "title": "쟁점 나누기", "engine": "문장 단위",
                   "ms": int((time.time() - t1) * 1000), "claims": len(claims),
@@ -486,9 +522,10 @@ def check(draft, mode="claims"):
     post_cut = s.get("post_cut_mode") or "lexical_gate"
     top_k = 3 if mode == "single" else 6
     work, judge_ms, backends = [], 0, []
+    mask_text = _masker_cache()
     for ci, c in enumerate(claims):
         tc = time.time()
-        res, sr = evaluate_one(c, caller, post_cut, top_k=top_k)
+        res, sr = evaluate_one(c, caller, post_cut, top_k=top_k, mask_text=mask_text)
         backends.append(sr["backend"])
         mine = [[res, sr, sr["ms"]]]
         usable = getattr(caller, "usable", caller.ready)
@@ -500,7 +537,8 @@ def check(draft, mode="claims"):
             for _ in range(2):
                 if not rest:
                     break
-                res2, sr2 = evaluate_one(c, caller, post_cut, hits_override=rest[:3], base_sr=sr)
+                res2, sr2 = evaluate_one(c, caller, post_cut, hits_override=rest[:3], base_sr=sr,
+                                          mask_text=mask_text)
                 new_ev = {e["evidence_id"] for e in res2["evidence"]}
                 if res2["judgment"] in ("CONFLICT", "OUTDATED_REF", "NORMAL") and not (new_ev & seen):
                     if res["judgment"] == "NO_EVIDENCE":
@@ -522,7 +560,7 @@ def check(draft, mode="claims"):
         ev = [_display_evidence(e) for e in res["evidence"]]
         cc = None
         if res["judgment"] == "CONFLICT" and res["evidence"]:
-            h = _change_context(res["evidence"][0]["doc_id"], res["evidence"][0]["quoted_span"])
+            h = _change_context(res["evidence"][0]["doc_id"], ev[0]["quoted_span"])
             cc = _restore_hist(h) if h else None
         item = {k: res[k] for k in ("status", "judgment", "block_reason", "no_evidence_reason",
                                      "degraded_reason", "qwen_attempts") if k in res}
@@ -530,7 +568,7 @@ def check(draft, mode="claims"):
             if k in res:
                 item[k] = res[k]
         item.update({
-            "kind": kind, "claim_masked": c, "claim": masker.restore(c), "evidence": ev,
+            "kind": kind, "claim_masked": mask_text(c), "claim": c, "evidence": ev,
             "history": [_restore_hist(h) for h in res["history"]], "change_context": cc,
             "candidates": [{"title": masker.restore(h["_rec"].get("title") or ""),
                             "score": round(float(h.get("score") or 0), 3),
@@ -613,7 +651,7 @@ def check(draft, mode="claims"):
 # ── 관련 문서 ───────────────────────────────────────────
 def related(text, top_k=6):
     m = masker.mask(text, source="연관 문서 찾기")
-    sr = retrieval.search(m["masked"], top_k)
+    sr = retrieval.search(text, top_k)
     hdb = vault.history_db()
     items = []
     for h in sr["hits"]:
