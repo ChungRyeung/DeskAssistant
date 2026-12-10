@@ -118,5 +118,7 @@ body { display: flex; min-height: 100vh; }
 table.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 table.tbl th, table.tbl td { text-align: left; padding: 9px 12px; border-top: 1px solid var(--line-2); vertical-align: top; }
 table.tbl th { color: var(--sub); font-weight: 600; font-size: 12.5px; }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
-pre.code { background: #0F172A; color: #E2E8F0; border-radius: 10px; padding: 12px 14px; font: 12.5px/1.6 var(--mono); overflow: auto; white-space: pre-wrap; }
+/* 칸 안의 긴 경로가 옆 칸을 밀어내지 않게 minmax(0, …) */
+.form-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+pre.code { background: #0F172A; color: #E2E8F0; border-radius: 10px; padding: 12px 14px; font: 12.5px/1.6 var(--mono); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mono.small { overflow-wrap: anywhere; }
