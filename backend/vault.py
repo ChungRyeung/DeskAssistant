@@ -462,16 +462,17 @@ def ingest_file(path, original=None, quiet=False):
         doc_id = (meta.get("policy_doc_id")
                   or _find_family(cat, title, name, raw, ex["kind"])
                   or _new_doc_id(ex["kind"], cat))
+        # 저장은 원문으로 한다. 탐지는 계속해 대응표와 보류함을 미리 채운다
         m = masker.mask(body_src, source=title, context_label=name)
-        mtitle = masker.mask(title, register_hold=False)["masked"]
+        masker.mask(title, register_hold=False)
         ver = {
             "sha": sha, "date": date, "original": original, "aliases": [],
             "masked_count": len(m["spans"]), "holds": len(m["holds"]),
-            "body": m["masked"], "added": time.time(), "fmt": ex["fmt"],
+            "body": body_src, "added": time.time(), "fmt": ex["fmt"],
             "evid": meta.get("evidence_id"), "v_hint": _v_hint(meta.get("version_id")),
         }
         d = cat.get(doc_id) or {
-            "doc_id": doc_id, "title": mtitle, "kind": ex["kind"], "versions": [],
+            "doc_id": doc_id, "title": title, "kind": ex["kind"], "versions": [],
             "norm": norm_name(name), "norm_title": norm_name(title),
             "aliases_norm": [], "created": time.time(),
         }
@@ -511,11 +512,11 @@ def add_rule(text):
         ver = {
             "sha": hashlib.sha256(text.encode("utf-8")).hexdigest(), "date": ymd,
             "original": None, "aliases": [], "masked_count": len(m["spans"]),
-            "holds": len(m["holds"]), "body": m["masked"], "added": time.time(),
+            "holds": len(m["holds"]), "body": text, "added": time.time(),
             "fmt": "규칙", "evid": f"{doc_id}#C01", "v_hint": 0,
         }
         d = {
-            "doc_id": doc_id, "title": masker.mask(title, register_hold=False)["masked"],
+            "doc_id": doc_id, "title": title,
             "kind": "rule", "norm": f"rule {n}", "norm_title": "", "aliases_norm": [],
             "created": time.time(), "slug": f"rule_{mmdd}_{nn}", "versions": [ver],
         }
