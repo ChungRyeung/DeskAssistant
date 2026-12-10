@@ -674,7 +674,8 @@ _CITE = re.compile(r"\[(\d+)\]")
 def ask(question, top_k=6):
     t0 = time.time()
     m = masker.mask(question, source="파일 관리자에 묻기")
-    sr = retrieval.search(m["masked"], top_k)
+    sr = retrieval.search(question, top_k)
+    mask_text = _masker_cache()
     steps = [{"title": "키워드+의미 검색" if sr["backend"] == "autorag" else "로컬 검색",
               "ms": sr["ms"], "n": len(sr["hits"])}]
     sources = []
@@ -683,7 +684,7 @@ def ask(question, top_k=6):
         sources.append({"n": i, "title": masker.restore(r.get("title") or ""),
                         "quote": masker.restore(r.get("text") or ""), "date": r.get("date"),
                         "kind": r.get("kind"), "file": r.get("file"), "original": r.get("original"),
-                        "masked": r.get("text") or "", "doc_id": r.get("doc_id")})
+                        "masked": mask_text(r.get("text")), "doc_id": r.get("doc_id")})
     hdb = vault.history_db()
     hist_refs = []
     for src in sources[:3]:
@@ -693,8 +694,8 @@ def ask(question, top_k=6):
     if sources and caller.ready:
         lines = [f"[{s_['n']}] ({s_['date']}) {s_['masked']}" for s_ in sources]
         for h in hist_refs:
-            lines.append(f"[이력] {h.get('effective_date')} {h.get('previous_rule')} → "
-                         f"{h.get('new_rule')} (이유: {h.get('reason') or '기록 없음'})")
+            lines.append(f"[이력] {h.get('effective_date')} {mask_text(h.get('previous_rule'))} → "
+                         f"{mask_text(h.get('new_rule'))} (이유: {mask_text(h.get('reason')) or '기록 없음'})")
         attempts, raw = caller.chat(f"질문: {m['masked']}\n\n근거:\n" + "\n".join(lines), json_mode=False)
         if raw:
             kept = [p for p in _ASK_SPLIT.split(raw.strip()) if _CITE.search(p) or "찾지 못" in p]
