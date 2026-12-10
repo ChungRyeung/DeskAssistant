@@ -1,8 +1,0 @@
-# CPU masking runtime. The bundled desktop app was tested on Python 3.11.
-numpy==2.4.6; python_version < "3.12"
-onnxruntime==1.27.0; python_version < "3.12"
-tokenizers==0.23.1; python_version < "3.12"
-# Original model distribution pins for Python 3.12+.
-numpy==2.5.5; python_version >= "3.12"
-onnxruntime==1.32.0; python_version >= "3.12"
-tokenizers==0.23.3; python_version >= "3.12"
