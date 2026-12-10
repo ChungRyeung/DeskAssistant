@@ -656,7 +656,8 @@ def check(draft, mode="claims", progress=None):
             "items": shown, "summary": summary, "steps": steps,
             "claims_truncated": sp["truncated"],
             "backend": backend or "local",
-            "tokens": caller.tokens, "model_ready": caller.ready}
+            "tokens": caller.tokens, "model_ready": caller.ready,
+            "model": caller.model if caller.ready else None}
 
 
 # ── 관련 문서 ───────────────────────────────────────────
