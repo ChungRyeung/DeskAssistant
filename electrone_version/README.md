@@ -17,17 +17,22 @@
 
 ## 실행 (Windows)
 
-1. Node.js 18+ (AutoRAG를 쓰려면 24+), Python 3.10+ 설치
-2. 저장소 뿌리에서 `git lfs pull` (마스킹 모델 151MB를 받습니다)
+1. Node.js 24 LTS(18+ 이면 앱은 뜨지만 AutoRAG 가 깔리지 않아 로컬 검색으로 동작), Python 3.11~3.12 권장(3.10+) 설치
+2. 저장소 뿌리에서 `git lfs pull` (마스킹 모델 151MB를 받습니다. 안 받으면 정형 규칙만으로 가립니다)
 3. `electrone_version\start.bat` 실행
-   - 처음 한 번: `.venv` 를 만들고 `requirements.txt`(onnxruntime·tokenizers·numpy)를 깔고, Electron을 받습니다
+   - 처음 한 번: `.venv` 를 만들고 `requirements.txt`(numpy·onnxruntime·tokenizers·pypdf)를 깔고, Electron 과 AutoRAG(`@autorag/librarian`)를 `npm install` 로 받습니다
+   - 패키지가 덜 깔렸으면 `install-packages.bat` 으로 `.venv` 만 다시 깝니다(앱을 먼저 끄세요)
 4. 설정 → 데이터 → **예시 자료 넣기** 로 `eval/live/내 문서` 를 넣어 볼 수 있습니다
 
 키·주소는 `electrone_version\.env` 에 둡니다(`.env.example` 참고). `.env` 는 `.gitignore` 로 막혀 GitHub에 올라가지 않습니다. 앱 설정 화면에서 키를 넣으면 OS 암호화 저장소에 저장되고 `.env` 보다 먼저 씁니다.
 
 ### AutoRAG
 
-`setup-autorag.bat` 을 실행하면 `AutoRAG-main` 을 빌드합니다(Bun 필요). Bun이 없으면 `npm i -g @autorag/librarian` 으로 설치합니다. AutoRAG가 없거나 실패하면 로컬 2-gram 검색으로 계속 동작합니다. 색인은 데이터 폴더의 `latest/`(원문 최신판)만 하고, 임베딩은 내 PC에서 돕니다.
+`start.bat` 이 Node 24+ 를 확인하고 `@autorag/librarian`(2.17.0)을 이 폴더의 `node_modules` 에 깝니다. 따로 깔 때는 `setup-autorag.bat`(= `npm install`)을 실행합니다. 백엔드는 AutoRAG 를 상주 프로세스(`backend/autorag_daemon.mjs`)로 띄워 검색마다 CLI 를 새로 띄우지 않습니다. AutoRAG 가 없거나 실패하면 로컬 2-gram 검색으로 계속 동작합니다. 색인은 데이터 폴더의 `latest/`(원문 최신판)만 하고, 임베딩(Qwen3-Embedding-0.6B)은 내 PC에서 돕니다. 처음 색인할 때 임베딩 모델을 내려받느라 몇 분 걸립니다.
+
+### 연결 폴더
+
+파일 관리자에서 폴더를 연결하면 1분마다 새 파일을 넣습니다. 드라이브 전체(`D:\`)·`C:\Windows`·`Program Files`·`AppData`·사용자 폴더 전체는 연결할 수 없습니다. 연결을 끊으려면 왼쪽 폴더 목록에서 **우클릭 → 연결 끊기**를 누릅니다(앱 목록과 AutoRAG 색인에서만 빠지고 원본 파일은 그대로입니다).
 
 ## 폴더
 
@@ -39,7 +44,7 @@ electrone_version/
     sources.py    한 번에 찾는 곳 · 연결 폴더 색인 상태 · 폴더 동기화
   AutoRAG-main/   AutoRAG 소스
   Pretendard-1.3.9/  화면 글꼴
-  start.bat  setup-autorag.bat  requirements.txt  .env.example
+  start.bat  install-packages.bat  setup-autorag.bat  requirements.txt  .env.example
 ```
 
 데이터는 `%USERPROFILE%\DeskAssistant\data` 에 쌓입니다(`DESK_DATA_DIR` 로 바꿈). 예전 판(넣을 때 가려서 저장하던 데이터)이 있으면 처음 켤 때 가명표로 원문으로 옮깁니다.

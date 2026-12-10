@@ -601,7 +601,7 @@
         <div class="cap muted row">${icon('cloud', 's14')}Qwen에 보낸 질문 (가명)</div>
         <div style="margin-top:4px">${esc(ask.masked_question)}</div>
         <h4>답</h4>
-        <div class="a">${ask.answer ? esc(ask.answer) : `<span class="muted">${ask.model_ready ? '근거에서 답을 찾지 못했어요. 지어내지 않았어요.' : 'Qwen이 연결되지 않아 찾은 근거만 보여 줘요.'}</span>`}</div>
+        <div class="a">${ask.answer ? esc(ask.answer) : ask.error ? `<span class="muted">답을 받지 못했어요: ${esc(ask.error)} · 찾은 근거만 보여 줘요.</span>` : `<span class="muted">${ask.model_ready ? '근거에서 답을 찾지 못했어요. 지어내지 않았어요.' : 'Qwen이 연결되지 않아 찾은 근거만 보여 줘요.'}</span>`}</div>
       </section>
       <section class="card" style="margin-top:16px">
         <div class="card-head"><h2>AutoRAG가 찾은 문서</h2><span class="cap muted" style="margin-left:auto">${ask.sources.length}개</span></div>

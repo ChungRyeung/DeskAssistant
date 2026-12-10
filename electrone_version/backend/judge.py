@@ -735,7 +735,13 @@ def ask(question, top_k=6):
                   "ms": int((time.time() - t0) * 1000), "attempts": attempts,
                   "error": caller.last_error if caller.ready else "Qwen 미연결",
                   "checked": ss["checked"], "blocked": ss["blocked"], "sent": ss["sent"]})
-    return {"question": question, "answer": answer, "cited": cited, "sources": sources,
+    err = None
+    if sources and answer is None:
+        if not caller.ready:
+            err = "Qwen이 연결되지 않았어요 (설정에서 키를 넣어 주세요)"
+        elif caller.last_error:
+            err = caller.last_error   # 키 오류·시간 초과·보내기 전 검사 차단 등: '답 없음'과 구분한다
+    return {"question": question, "answer": answer, "cited": cited, "sources": sources, "error": err,
             "history": [_restore_hist(h) for h in hist_refs], "masked_question": masked_q,
             "sent_pairs": ob.pairs(), "steps": steps, "model_ready": caller.ready,
             "model": caller.model, "backend": sr["backend"]}

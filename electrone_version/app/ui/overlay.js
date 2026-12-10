@@ -252,7 +252,7 @@
       const a = await api('/api/ask', { question: t });
       document.getElementById('askOut').innerHTML = `
         <div class="eng" style="margin-top:12px"><span>${icon('cloud', 's14')}Qwen에 보낸 질문: ${esc(a.masked_question)}</span></div>
-        <div class="quote-box" style="color:var(--text-primary)">${a.answer ? esc(a.answer) : (a.model_ready ? '근거에서 답을 찾지 못했어요' : 'Qwen이 연결되지 않아 찾은 근거만 보여 줘요')}</div>
+        <div class="quote-box" style="color:var(--text-primary)">${a.answer ? esc(a.answer) : a.error ? `답을 받지 못했어요: ${esc(a.error)}` : (a.model_ready ? '근거에서 답을 찾지 못했어요' : 'Qwen이 연결되지 않아 찾은 근거만 보여 줘요')}</div>
         ${(a.sources || []).slice(0, 4).map((s) => `<div class="m" style="margin-top:8px">[${s.n}] ${esc(s.title)} · ${md(s.date)} <button class="link-btn" data-open="${esc(s.original || s.file || '')}">원본 ${icon('external-link', 's14')}</button></div>`).join('')}`;
       root.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => openPath(b.dataset.open)));
     };

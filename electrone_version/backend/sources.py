@@ -42,6 +42,9 @@ def is_drive_root(path):
     return os.path.dirname(p.rstrip("\\/")) in ("", p.rstrip("\\/")) or len(p.rstrip("\\/")) <= 3
 
 
+_SYSTEM_ROOTS = {"windows", "program files", "program files (x86)", "programdata"}   # 드라이브 바로 아래
+
+
 def check_source(path):
     """연결해도 되는 폴더인가. 안 되면 이유 문자열."""
     p = Path(path)
@@ -49,8 +52,9 @@ def check_source(path):
         return "폴더를 찾지 못했어요"
     if is_drive_root(p):
         return "드라이브 전체는 연결할 수 없어요. 문서가 있는 폴더를 골라 주세요"
-    low = str(p).lower()
-    if any(x in low for x in ("\\windows", "\\program files", "\\appdata", "\\programdata")):
+    # 경로 조각 단위로 본다 (D:\\windows_backup 이나 내 문서\\windowsnotes 같은 폴더는 막지 않는다)
+    parts = [x.lower() for x in p.parts]
+    if (len(parts) > 1 and parts[1] in _SYSTEM_ROOTS) or "appdata" in parts[1:]:
         return "시스템 폴더는 연결할 수 없어요"
     if p.resolve() == Path.home().resolve():
         return "사용자 폴더 전체는 너무 커요. 문서·바탕 화면처럼 문서가 있는 폴더를 골라 주세요"

@@ -8,7 +8,6 @@
 import datetime
 import os
 import re
-import sys
 import threading
 import time
 import uuid
@@ -550,9 +549,11 @@ class Outbound:
         self.holds.extend(m["holds"])
         return m["masked"]
 
-    def pairs(self, limit=8):
-        return [{"token": s["token"], "real": s["real"], "kind": s["kind"], "hold": s["hold"]}
-                for s in self.spans][:limit]
+    def pairs(self, limit=None):
+        """이번 전송에서 바꾼 쌍. 기본은 전부(초안의 쌍이 근거 조각 쌍 뒤로 밀려 잘리지 않게)."""
+        out = [{"token": s["token"], "real": s["real"], "kind": s["kind"], "hold": s["hold"]}
+               for s in self.spans]
+        return out[:limit] if limit else out
 
     def summary(self):
         groups = {}

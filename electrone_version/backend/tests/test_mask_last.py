@@ -126,6 +126,41 @@ class MaskLast(unittest.TestCase):
         self.assertIn("김민지", d["body_real"])
         self.assertNotIn("김민지", d["body_masked"])
 
+    def test_draft_pairs_not_cut_by_evidence_pairs(self):
+        """근거 조각 쌍이 많아도 초안의 쌍(이름·연락처)이 sent_pairs 에서 잘리지 않는다."""
+        ob = masker.Outbound("시험", "시험")
+        for i in range(12):
+            ob(f"담당 회사는 테스트상사{i}주식회사이고 연락처는 010-1234-{5600 + i:04d} 입니다.")
+        ob("김민지 매니저(010-9876-5432)에게 보냈습니다.")
+        reals = [p["real"] for p in ob.pairs()]
+        self.assertIn("010-9876-5432", reals)
+        self.assertGreater(len(reals), 8)
+
+    def test_ask_reports_send_failure(self):
+        """키 오류처럼 보내지 못한 경우 '답을 찾지 못함'과 구분되게 error 를 돌려준다."""
+        class FailingCaller(CapturingCaller):
+            def _post(self, body):
+                import io
+                import urllib.error
+                raise urllib.error.HTTPError("http://x", 401, "bad key", {}, io.BytesIO(b"bad key"))
+        judge.QwenCaller = FailingCaller
+        try:
+            out = judge.ask("김민지 매니저에게 보고서를 언제까지 내?")
+        finally:
+            judge.QwenCaller = CapturingCaller
+        self.assertIsNone(out["answer"])
+        self.assertTrue(out.get("error"))
+
+    def test_source_check_by_path_parts(self):
+        import sources
+        base = Path(TMP) / "srccheck"
+        ok = base / "windows_backup" / "docs"
+        bad = base / "AppData" / "Roaming"
+        ok.mkdir(parents=True, exist_ok=True)
+        bad.mkdir(parents=True, exist_ok=True)
+        self.assertIsNone(sources.check_source(ok))
+        self.assertTrue(sources.check_source(bad))
+
 
 if __name__ == "__main__":
     unittest.main()
