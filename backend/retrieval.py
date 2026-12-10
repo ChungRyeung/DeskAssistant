@@ -1,4 +1,4 @@
-"""검색: AutoRAG CLI 를 먼저 쓰고, 쓸 수 없거나 실패하면 로컬 2-gram 검색.
+"""검색: AutoRAG(켜 둔 프로세스, 안 되면 CLI)를 먼저 쓰고, 쓸 수 없거나 실패하면 로컬 2-gram 검색.
 
 AutoRAG 는 latest/ 만 색인한다. 결과는 {source, score, content, method, _rec}
 꼴의 hit 와 vault_map 으로 돌려준다.
@@ -21,7 +21,8 @@ EMBEDDER = "native:Qwen/Qwen3-Embedding-0.6B"
 SYNC_BUSY = "another sync is in progress"
 
 _state = {"backend": "local", "autorag": "NOT_CHECKED", "last_refresh": None,
-          "refreshing": False, "message": "", "indexed_at": None, "doc_count": 0}
+          "refreshing": False, "message": "", "indexed_at": None, "doc_count": 0,
+          "resident": "off", "resident_msg": ""}
 _records = []
 _lock = threading.RLock()
 _refresh_timer = None
@@ -69,10 +70,7 @@ def _parse_output(out):
     return None
 
 
-def _run(args, timeout=180):
-    head = _autorag_bin()
-    if not head:
-        return 127, None, "autorag CLI 없음"
+def _env():
     env = {**os.environ, "AUTORAG_CONFIG": str(CFG)}
     if os.name == "nt":
         # AutoRAG 는 보조 프로그램을 풀 때 PATH 의 첫 tar 를 쓴다. Git 의 tar 는 C: 경로를
@@ -83,6 +81,14 @@ def _run(args, timeout=180):
     local_bin = config.AUTORAG_DIR / "bin"
     if local_bin.is_dir():
         env["PATH"] = str(local_bin) + os.pathsep + env["PATH"]
+    return env
+
+
+def _run(args, timeout=180):
+    head = _autorag_bin()
+    if not head:
+        return 127, None, "autorag CLI 없음"
+    env = _env()
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     try:
         p = subprocess.run([*head, *args], capture_output=True, timeout=timeout, env=env,
@@ -160,6 +166,7 @@ def refresh(sync=False):
                         scanned = (data.get("counts") or {}).get("scanned", "?")
                         _state.update(backend="autorag", autorag="READY",
                                       message=f"AutoRAG 색인 최신 · {scanned}개 파일")
+                        threading.Thread(target=_warm_resident, daemon=True).start()
                     else:
                         why = err or json.dumps(data, ensure_ascii=False)
                         _state.update(backend="local", autorag="REFRESH_FAILED",
@@ -231,9 +238,154 @@ def _local_hits(query, top_k, kinds):
              "method": "local-2gram", "_rec": r} for cov, _, r in scored[:top_k]]
 
 
+# ── AutoRAG 상주 ────────────────────────────────────────
+DAEMON = Path(__file__).with_name("autorag_daemon.mjs")
+TAG = "@@AUTORAG@@"
+
+
+class _Resident:
+    """라이브러리와 색인을 한 번 읽어 둔 node 프로세스. 검색마다 CLI 를 새로 띄우지 않는다."""
+
+    def __init__(self):
+        self.proc = None
+        self.embed = None
+        self.lock = threading.Lock()      # 요청은 차례로
+        self.waiting = {}
+        self.ready = threading.Event()
+        self.n = 0
+
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def _library(self):
+        head = _autorag_bin()
+        if not head or len(head) < 2:
+            return None, None
+        lib = Path(head[1]).parent.parent / "index.js"      # dist/cli/index.js → dist/index.js
+        return (head[0], lib) if lib.is_file() and DAEMON.is_file() else (None, None)
+
+    def _embedder(self, flags):
+        """임베딩 모델을 한 번 읽어 둔 서버. 30분 쉬면 스스로 내려간다. 이미 떠 있으면 그것을 쓴다."""
+        if self.embed is not None and self.embed.poll() is None:
+            return
+        env = _env()
+        exe = shutil.which("minsync", path=env.get("PATH"))
+        if not exe:
+            return
+        self.embed = subprocess.Popen([exe, "serve", "--embedder", EMBEDDER, "--idle-timeout", "1800",
+                                       "--quiet"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, env=env, creationflags=flags)
+
+    def start(self):
+        node, lib = self._library()
+        if not node:
+            raise RuntimeError("node 또는 AutoRAG 라이브러리를 찾지 못함")
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        self._embedder(flags)
+        self.ready.clear()
+        self.proc = subprocess.Popen([node, str(DAEMON), str(lib)], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     env=_env(), cwd=str(config.DATA_DIR), creationflags=flags)
+        threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
+        if not self.ready.wait(60):
+            self.stop()
+            raise RuntimeError("AutoRAG 상주 프로세스가 60초 안에 준비되지 않음")
+
+    def _reader(self, proc):
+        for raw in proc.stdout:
+            line = raw.decode("utf-8", errors="replace").strip()
+            if not line.startswith(TAG):
+                continue
+            try:
+                msg = json.loads(line[len(TAG):])
+            except ValueError:
+                continue
+            if msg.get("ready"):
+                self.ready.set()
+                continue
+            box = self.waiting.pop(msg.get("id"), None)
+            if box:
+                box[1] = msg
+                box[0].set()
+
+    def ask(self, op, timeout=30, **kw):
+        with self.lock:
+            if not self.alive():
+                self.start()
+            elif op == "retrieve":
+                self._embedder(getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
+            self.n += 1
+            box = [threading.Event(), None]
+            self.waiting[self.n] = box
+            try:
+                self.proc.stdin.write((json.dumps({"id": self.n, "op": op, **kw},
+                                                  ensure_ascii=False) + "\n").encode("utf-8"))
+                self.proc.stdin.flush()
+            except OSError:
+                self.stop()
+                return None
+            if not box[0].wait(timeout):
+                self.waiting.pop(self.n, None)
+                self.stop()                 # 다음 요청 때 새로 띄운다
+                return None
+            return box[1] if box[1] and box[1].get("ok") else None
+
+    def stop(self, embedder=False):
+        if embedder and self.embed is not None and self.embed.poll() is None:
+            try:
+                self.embed.kill()
+            except OSError:
+                pass
+        p, self.proc = self.proc, None
+        if p and p.poll() is None:
+            try:
+                p.kill()
+            except OSError:
+                pass
+
+
+RESIDENT = _Resident()
+
+
+def _resident_on():
+    v = os.environ.get("AUTORAG_RESIDENT")
+    if v is not None:
+        return v.strip().lower() not in ("0", "false", "off", "")
+    return config.load_settings().get("autorag_resident", True) is not False
+
+
+def _warm_resident():
+    """색인이 준비된 뒤: 켜 둔 프로세스가 새 색인을 읽게 하고, 첫 검사가 느리지 않게 한 번 검색한다."""
+    if not _resident_on():
+        _state.update(resident="off", resident_msg="")
+        return
+    try:
+        if RESIDENT.alive():
+            RESIDENT.ask("reload", timeout=30)
+        ok = RESIDENT.ask("retrieve", timeout=120, query="규정", topK=1) is not None
+        _state.update(resident="on" if ok else "failed",
+                      resident_msg="" if ok else "상주 검색 응답 없음 → CLI 로 검색")
+    except Exception as e:
+        _state.update(resident="failed", resident_msg=f"상주 시작 실패 → CLI 로 검색: {e}")
+
+
+def _resident_retrieve(query, top_k):
+    if not _resident_on():
+        return None
+    try:
+        return RESIDENT.ask("retrieve", timeout=60, query=query, topK=max(top_k, 3))
+    except Exception as e:
+        with _lock:
+            _state.update(resident="failed", resident_msg=f"상주 검색 실패 → CLI: {e}")
+        return None
+
+
 def _autorag_hits(query, top_k, kinds):
-    code, data, err = _run(["lite", "retrieve", query, "--config", str(CFG),
-                            "--top-k", str(max(top_k, 3)), "--json"], timeout=60)
+    data = _resident_retrieve(query, top_k)
+    code, err = 0, ""
+    if data is None:
+        code, data, err = _run(["lite", "retrieve", query, "--config", str(CFG),
+                                "--top-k", str(max(top_k, 3)), "--json"], timeout=60)
     if code != 0 or not data or not data.get("ok"):
         why = err or (json.dumps(data, ensure_ascii=False) if data else "")
         with _lock:
