@@ -2,6 +2,7 @@
   "name": "deskassistant-electron",
   "version": "1.0.0",
   "description": "앱 > 검열 > Qwen: 내 PC 안에서는 원문으로 찾고, Qwen에 보내기 직전에만 개인정보를 가리는 데스크톱 비서",
+  "license": "Apache-2.0",
   "main": "app/main.js",
   "private": true,
   "scripts": {

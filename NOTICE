@@ -1,0 +1,22 @@
+DeskAssistant
+Copyright 2026 ChungRyeung
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes the following third-party components, which keep
+their own terms:
+
+- mask_model/
+  A token-classification model fine-tuned from skt/A.X-Encoder-base
+  (Apache License 2.0; a copy is in mask_model/LICENSE-Apache-2.0.txt).
+  The weights were changed by fine-tuning and int8 quantization.
+  The "SK Telecom" name and logo are not used and are not licensed here.
+  Training data:
+    - KDPII, Yonsei University (Prof. Kim Han-saem's lab) and TSCIENTIFIC,
+      CC BY 4.0
+    - KLUE-NER, KLUE, CC BY-SA 4.0
+  See mask_model/MODEL_CARD.md, section 7.
+
+- app/ui/fonts/PretendardVariable.woff2
+  Pretendard, Copyright (c) 2021 Kil Hyung-jin,
+  SIL Open Font License 1.1 (app/ui/fonts/Pretendard-LICENSE.txt).

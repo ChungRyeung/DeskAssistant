@@ -305,6 +305,7 @@ mask_model/           마스킹 모델 (ONNX int8, Git LFS) · 모델 카드
 eval/                 시연·평가용 가상 문서
 asset/                README 그림 (architecture.png, screenshots/)
 start.bat  install-packages.bat  requirements.txt  package.json  .env.example
+LICENSE  NOTICE        Apache-2.0 라이선스 · 제3자 구성 요소 표기
 ```
 
 ---
@@ -319,7 +320,8 @@ start.bat  install-packages.bat  requirements.txt  package.json  .env.example
 
 ## 라이선스와 출처
 
-- 마스킹 모델 바탕: `skt/A.X-Encoder-base` (Apache-2.0), 사본 `mask_model/LICENSE-Apache-2.0.txt`
-- 학습 데이터: KDPII (CC BY 4.0), KLUE-NER (CC BY-SA 4.0). 상세 표기는 모델 카드 7장
+- 이 저장소: [Apache License 2.0](LICENSE), Copyright 2026 ChungRyeung. 함께 실린 제3자 구성 요소는 [NOTICE](NOTICE)에 정리했습니다.
+- 마스킹 모델(`mask_model/`): `skt/A.X-Encoder-base`(Apache-2.0, 사본 `mask_model/LICENSE-Apache-2.0.txt`)를 파인튜닝한 가중치로, 바탕 모델과 학습 데이터의 조건을 따릅니다. 상세 표기는 [모델 카드](mask_model/MODEL_CARD.md) 7장
+- 학습 데이터: KDPII (CC BY 4.0), KLUE-NER (CC BY-SA 4.0)
 - 글꼴: Pretendard (SIL OFL 1.1), `app/ui/fonts/Pretendard-LICENSE.txt`
 - 저장소의 인물·회사·연락처는 모두 가상 값입니다.
