@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://autorag-docs.nomadamas.org/sitemap.xml
